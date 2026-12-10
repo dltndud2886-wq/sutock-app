@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Sutock v16.0 · Cloud DB 초고속 주식 통합 분석기</title>
+  <title>Sutock v16.1 · Cloud DB 초고속 주식 통합 분석기</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -53,10 +53,10 @@
       <div class="flex items-center gap-2 min-w-0">
         <button onclick="switchTab('screener')" class="flex items-center gap-2 text-left shrink-0">
           <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-extrabold text-sm shadow">S</div>
-          <span class="font-extrabold text-base tracking-tight">Sutock <span class="text-[10px] text-blue-400 font-bold">v16</span></span>
+          <span class="font-extrabold text-base tracking-tight">Sutock <span class="text-[10px] text-blue-400 font-bold">v16.1</span></span>
         </button>
 
-        <div id="db-status-pill" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] sm:text-[11px] font-extrabold truncate">
+        <div id="db-status-pill" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] sm:text-[11px] font-extrabold truncate max-w-[190px] sm:max-w-[290px]">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
           <span id="db-status-text" class="truncate">DB 로딩중...</span>
         </div>
@@ -122,8 +122,8 @@
           <div class="flex items-center gap-1.5 shrink-0">
             <select id="screener-market-select" onchange="runScreener()" class="px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-extrabold">
               <option value="ALL">🌐 한·미 전체</option>
-              <option value="KR">🇰🇷 한국 (KOSPI/KOSDAQ)</option>
-              <option value="US">🇺🇸 미국 (S&amp;P/NASDAQ)</option>
+              <option value="US">🇺🇸 미국 (US)</option>
+              <option value="KR">🇰🇷 한국 (KR)</option>
             </select>
             <button onclick="exportScreenerCsv()" class="px-3 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-extrabold">
               📥 CSV 내보내기
@@ -180,6 +180,7 @@
             <select id="screener-sort-select" onchange="runScreener()" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-200">
               <option value="CHANGE_DESC">일간 등락률 높은순</option>
               <option value="CHANGE_ASC">일간 하락률 큰순</option>
+              <option value="MARCAP_DESC">시가총액 큰순</option>
               <option value="RET3Y_DESC">3년 누적수익률순</option>
               <option value="ROE_DESC">ROE 높은순</option>
               <option value="PER_ASC">저PER 순</option>
@@ -465,12 +466,12 @@
       { id: 'SPX',    label: 'S&P 500',     value: '조회중', change: '', up: true,  fhProxy: 'SPY',  proxyNote: 'SPY' },
       { id: 'NDX',    label: 'NASDAQ',      value: '조회중', change: '', up: true,  fhProxy: 'QQQ',  proxyNote: 'QQQ' },
       { id: 'KOSPI',  label: 'KOSPI',       value: '조회중', change: '', up: true,  fhProxy: 'EWY',  proxyNote: 'EWY' },
-      { id: 'KOSDAQ', label: 'KOSDAQ',      value: '장마감', change: '', up: true },
+      { id: 'KOSDAQ', label: 'KOSDAQ',      value: '장마감', change: 'KRX', up: true },
       { id: 'US10Y',  label: '미 10년 국채', value: '조회중', change: '', up: true,  fhProxy: 'IEF',  proxyNote: 'IEF' },
       { id: 'BTC',    label: '비트코인',     value: '조회중', change: '', up: true },
       { id: 'USDKRW', label: '원/달러',      value: '조회중', change: '', up: true },
       { id: 'VIX',    label: 'CBOE VIX',    value: '조회중', change: '', up: true,  fhProxy: 'VIXY', proxyNote: 'VIXY' },
-      { id: 'EVENT',  label: '📢 발표치 요약', value: 'FOMC +25bp', change: '상세 ▸', up: true, isModal: true }
+      { id: 'EVENT',  label: '📢 발표치 요약', value: 'FOMC +25bp', change: '브리핑▸', up: true, isModal: true }
     ];
 
     const macroReleases = [
@@ -494,19 +495,21 @@
       },
       {
         date: '2026.12.01 (확정)',
-        title: '🇰🇷 관세청 수출입 잠정치: 반도체 수출 전년比 +294.4% 급증',
-        actual: 'HBM4 및 서버용 DRAM 단가 급등으로 월간 반도체 수출 사상 최고치 경신',
+        title: '🇰🇷 관세청 수출입 잠정치: 반도체 수출 전년比 +28.4% 호조',
+        actual: 'HBM4 및 서버용 DRAM 단가 강세로 월간 반도체 수출 호조세 지속',
         impact: 'SK하이닉스·삼성전자 영업이익 컨센서스 상향 핵심 동력.'
       }
     ];
 
-    // Generate realistic 5-year (1,260 trading days) fallback candles so app works immediately before/without DB
+    // Generate realistic 5-year (1,260 trading days) fallback candles across 14 US & KR stocks
     function generateFallbackSampleDb() {
       const seeds = [
         { tk: '000660.KS', name: 'SK하이닉스', market: 'KR', base: 1180000, drift: 0.0009, per: 4.8, pbr: 2.9, psr: 3.3, roe: 92.5, marcap: 882800000000000 },
         { tk: '005930.KS', name: '삼성전자', market: 'KR', base: 174000, drift: 0.0005, per: 8.4, pbr: 1.8, psr: 2.5, roe: 22.4, marcap: 1044000000000000 },
         { tk: '035420.KS', name: 'NAVER', market: 'KR', base: 215000, drift: 0.0001, per: 18.2, pbr: 1.4, psr: 3.1, roe: 11.8, marcap: 34200000000000 },
         { tk: '005380.KS', name: '현대차', market: 'KR', base: 248000, drift: 0.0003, per: 5.2, pbr: 0.7, psr: 0.4, roe: 14.5, marcap: 52100000000000 },
+        { tk: '373220.KS', name: 'LG에너지솔루션', market: 'KR', base: 382000, drift: 0.0001, per: 44.5, pbr: 4.1, psr: 3.2, roe: 9.2, marcap: 89400000000000 },
+        { tk: '068270.KS', name: '셀트리온', market: 'KR', base: 189000, drift: 0.0003, per: 28.4, pbr: 2.3, psr: 10.5, roe: 10.8, marcap: 41000000000000 },
         { tk: 'NVDA', name: 'NVIDIA (엔비디아)', market: 'US', base: 148.5, drift: 0.0011, per: 32.4, pbr: 48.2, psr: 21.5, roe: 118.4, marcap: 3580000000000 },
         { tk: 'AAPL', name: 'Apple (애플)', market: 'US', base: 242.8, drift: 0.0004, per: 36.8, pbr: 54.1, psr: 9.4, roe: 147.2, marcap: 3680000000000 },
         { tk: 'MSFT', name: 'Microsoft', market: 'US', base: 442.1, drift: 0.0004, per: 34.2, pbr: 11.8, psr: 13.1, roe: 35.6, marcap: 3280000000000 },
@@ -559,23 +562,100 @@
     }
 
     // =========================================================================
-    // 2. CLOUD GZIP DB LOADER (DecompressionStream('gzip'))
+    // 2. CLOUD GZIP/JSON AUTO-DETECT LOADER (HANDLES CDN AUTO-DECOMPRESSION)
     // =========================================================================
-    async function parseGzipOrJsonResponse(response) {
-      const buf = await response.arrayBuffer();
+    function normalizeRawDbPayload(parsed) {
+      if (!parsed) throw new Error('빈 JSON 응답입니다.');
+      // Case A: Standard { updated_at, stocks: { TICKER: {...} } }
+      if (parsed.stocks && !Array.isArray(parsed.stocks) && typeof parsed.stocks === 'object') {
+        return parsed;
+      }
+      // Case B: { updated_at, stocks: [ { ticker, ... } ] } or top-level Array
+      const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.stocks) ? parsed.stocks : null);
+      if (arr) {
+        const map = {};
+        arr.forEach(item => {
+          const tk = item.ticker || item.symbol || item.code;
+          if (tk) map[tk] = item;
+        });
+        return { updated_at: parsed.updated_at || new Date().toISOString().slice(0, 16).replace('T', ' '), stocks: map };
+      }
+      // Case C: Flat dictionary { "005930.KS": { name, candles }, ... }
+      const keys = Object.keys(parsed);
+      if (keys.length > 0 && parsed[keys[0]] && Array.isArray(parsed[keys[0]].candles)) {
+        return { updated_at: new Date().toISOString().slice(0, 16).replace('T', ' '), stocks: parsed };
+      }
+      throw new Error('지원하지 않는 DB 스키마입니다.');
+    }
+
+    async function parseGzipOrJsonBuffer(buf) {
       const bytes = new Uint8Array(buf);
-      // Gzip magic number: 0x1f 0x8b
+      if (bytes.length === 0) throw new Error('0바이트 빈 응답');
+
+      // Check Gzip magic header (0x1f 0x8b). If Netlify/CDN already stripped gzip, parse directly as UTF-8!
       if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
-        if (typeof DecompressionStream !== 'undefined') {
+        if (typeof DecompressionStream === 'undefined') {
+          throw new Error('이 브라우저는 Gzip 압축 해제를 지원하지 않습니다.');
+        }
+        try {
           const ds = new DecompressionStream('gzip');
           const decompressedStream = new Response(new Blob([bytes]).stream().pipeThrough(ds));
-          return await decompressedStream.json();
-        } else {
-          throw new Error('이 브라우저는 DecompressionStream을 지원하지 않습니다.');
+          const jsonObj = await decompressedStream.json();
+          return normalizeRawDbPayload(jsonObj);
+        } catch (gzErr) {
+          // Fallback in case stream was partially decoded
+          const textFallback = new TextDecoder('utf-8').decode(bytes);
+          return normalizeRawDbPayload(JSON.parse(textFallback));
         }
       } else {
         const text = new TextDecoder('utf-8').decode(bytes);
-        return JSON.parse(text);
+        return normalizeRawDbPayload(JSON.parse(text));
+      }
+    }
+
+    async function loadCloudGzipDb(showNotify = false) {
+      const pillText = document.getElementById('db-status-text');
+      pillText.textContent = 'DB 로딩중...';
+
+      try {
+        const res = await fetch(`./sutock_db.json.gz?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await res.arrayBuffer();
+        const rawDb = await parseGzipOrJsonBuffer(buf);
+        if (!rawDb || !rawDb.stocks || Object.keys(rawDb.stocks).length === 0) {
+          throw new Error('종목 데이터가 비어 있습니다.');
+        }
+        ingestRawDatabase(rawDb, 'Cloud DB');
+        if (showNotify) showToast(`클라우드 DB (${analyzedStocks.length}종목) 동기화 완료!`);
+      } catch (err) {
+        console.warn('[Sutock DB Fallback]', err);
+        if (analyzedStocks.length === 0) {
+          const fallback = generateFallbackSampleDb();
+          ingestRawDatabase(fallback, '내장 샘플 DB');
+        } else {
+          updateDbStatusIndicators();
+        }
+        if (showNotify) {
+          showToast(`클라우드 DB 로드 실패 (${err.message}) · 샘플/캐시 DB 유지`);
+        }
+      }
+    }
+
+    async function handleManualDbFileUpload(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const buf = await file.arrayBuffer();
+        const rawDb = await parseGzipOrJsonBuffer(buf);
+        if (!rawDb || !rawDb.stocks || Object.keys(rawDb.stocks).length === 0) {
+          throw new Error('유효한 종목 데이터가 없습니다.');
+        }
+        ingestRawDatabase(rawDb, `로컬파일 (${file.name})`);
+        showToast(`${file.name} 로드 완료! (${analyzedStocks.length}종목)`);
+      } catch (err) {
+        showToast(`파일 파싱 오류: ${err.message}`);
+      } finally {
+        e.target.value = '';
       }
     }
 
@@ -739,7 +819,27 @@
 
         // Pre-compute human-readable technical tags
         const tags = [];
-        if (ma200 && Math.abs((close - ma200) / ma200) <= 0.025) {
+        // 200-day MA touch: within 3% OR crossed within last 10 trading days
+        let ma200Touch = false;
+        if (ma200) {
+          if (Math.abs((close - ma200) / ma200) <= 0.03) {
+            ma200Touch = true;
+          } else if (n >= 210) {
+            for (let back = 1; back <= 10; back++) {
+              const idx = n - back;
+              let s200 = 0;
+              for (let k = idx - 199; k <= idx; k++) s200 += closes[k];
+              const mVal = s200 / 200;
+              const prevClose = closes[idx - 1];
+              const curClose = closes[idx];
+              if ((prevClose < mVal && curClose >= mVal) || (prevClose > mVal && curClose <= mVal)) {
+                ma200Touch = true;
+                break;
+              }
+            }
+          }
+        }
+        if (ma200Touch) {
           tags.push({ code: 'MA200', label: '🎯 200일선 터치', tone: 'bull' });
         }
         if (w200 && Math.abs((close - w200) / w200) <= 0.03) {
@@ -748,7 +848,7 @@
         if (m10Turn) {
           tags.push({ code: 'M10', label: '🔄 10월봉 반전', tone: 'bull' });
         }
-        if (ma20 && ma60 && ma120 && ma200 && close > ma20 && ma20 > ma60 && ma60 > ma120 && ma120 > ma200) {
+        if (ma5 && ma20 && ma60 && ma120 && ma5 > ma20 && ma20 > ma60 && ma60 > ma120) {
           tags.push({ code: 'ALIGN', label: '📈 완전 정배열', tone: 'bull' });
         } else if (ma20 && ma60 && ma20 > ma60) {
           tags.push({ code: 'GC', label: '✨ 골든크로스', tone: 'bull' });
@@ -779,7 +879,7 @@
           lastDate: lastC[0],
           close,
           changePct,
-          ma5, ma20, ma60, ma120, ma200, w200,
+          ma5, ma20, ma60, ma120, ma200, w200, ma200Touch,
           m10Turn, high52, low52,
           ret3Y, cagr3Y, allYearsPositive,
           rsi14,
@@ -810,8 +910,8 @@
 
     function updateDbStatusIndicators() {
       const count = analyzedStocks.length;
-      const shortTime = dbMetaInfo.updatedAt.slice(0, 16);
-      document.getElementById('db-status-text').textContent = `${count}종목 · ${shortTime}`;
+      const shortDate = dbMetaInfo.updatedAt.slice(0, 10);
+      document.getElementById('db-status-text').textContent = `${count}종목 · ${shortDate} ${dbMetaInfo.source === 'Cloud DB' ? 'DB연동' : dbMetaInfo.source}`;
       const detailEl = document.getElementById('settings-db-detail');
       if (detailEl) {
         const totalBars = analyzedStocks.reduce((acc, s) => acc + s.candles.length, 0);
@@ -856,16 +956,16 @@
       const f = stock.fundamentals;
 
       return clauses.every(q => {
-        let m;
-        // 1. Valuation & Size: PER, PBR, PSR, ROE, 시총
+        // 1. Valuation & Size: PER, PBR, PSR, ROE, 시총 (supports 조, 억, B, T)
         if ((m = q.match(/^per\s*(<=|>=|<|>)\s*(\d+(\.\d+)?)/))) return evalNumericOp(f.per, m[1], m[2]);
         if ((m = q.match(/^pbr\s*(<=|>=|<|>)\s*(\d+(\.\d+)?)/))) return evalNumericOp(f.pbr, m[1], m[2]);
         if ((m = q.match(/^psr\s*(<=|>=|<|>)\s*(\d+(\.\d+)?)/))) return evalNumericOp(f.psr, m[1], m[2]);
         if ((m = q.match(/^roe\s*(<=|>=|<|>)\s*(\d+(\.\d+)?)/))) return evalNumericOp(f.roe, m[1], m[2]);
-        if ((m = q.match(/^(?:시총|mcap|cap)\s*(<=|>=|<|>)\s*(\d+(\.\d+)?)\s*(조|b|t)?/))) {
+        if ((m = q.match(/^(?:시총|mcap|cap)\s*(<=|>=|<|>)\s*(\d+(\.\d+)?)\s*(조|억|b|t)?/))) {
           const num = Number(m[2]);
           const unit = m[4];
           if (unit === '조') return evalNumericOp(f.marcapKRW_Tril, m[1], num);
+          if (unit === '억') return evalNumericOp(f.marcapKRW_Tril * 10000, m[1], num);
           const targetB = unit === 't' ? num * 1000 : num;
           return evalNumericOp(f.marcapUSD_B, m[1], targetB);
         }
@@ -875,11 +975,11 @@
           return stock.rsi14 !== null && evalNumericOp(stock.rsi14, m[1], m[2]);
         }
 
-        // 3. Multi-Year Growth: "3년간 5% 증가" / "매년 5% 증가"
-        if ((m = q.match(/(\d+)\s*년간?\s*(\d+(\.\d+)?)\s*%?\s*(?:증가|상승)/))) {
+        // 3. Multi-Year Growth: "3년간 5% 증가" / "3년 +5%" / "매년 5% 증가"
+        if ((m = q.match(/(\d+)\s*년간?\s*\+?\s*(\d+(\.\d+)?)\s*%?\s*(?:증가|상승)?/))) {
           return stock.ret3Y >= Number(m[2]);
         }
-        if ((m = q.match(/(?:매년|연평균|cagr)\s*(\d+(\.\d+)?)\s*%?\s*(?:증가|상승)/))) {
+        if ((m = q.match(/(?:매년|연평균|cagr)\s*\+?\s*(\d+(\.\d+)?)\s*%?\s*(?:증가|상승)?/))) {
           return stock.cagr3Y >= Number(m[1]);
         }
 
@@ -892,7 +992,7 @@
         }
 
         // 5. Technical Keywords
-        if (q.includes('200일')) return stock.ma200 && Math.abs((stock.close - stock.ma200) / stock.ma200) <= 0.025;
+        if (q.includes('200일')) return stock.ma200Touch;
         if (q.includes('200주')) return stock.w200 && Math.abs((stock.close - stock.w200) / stock.w200) <= 0.03;
         if (q.includes('10월')) return stock.m10Turn;
         if (q.includes('정배열')) return stock.tags.some(t => t.code === 'ALIGN');
@@ -919,6 +1019,7 @@
       filtered.sort((a, b) => {
         if (sortMode === 'CHANGE_DESC') return b.changePct - a.changePct;
         if (sortMode === 'CHANGE_ASC') return a.changePct - b.changePct;
+        if (sortMode === 'MARCAP_DESC') return (b.fundamentals.marcapUSD_B || 0) - (a.fundamentals.marcapUSD_B || 0);
         if (sortMode === 'RET3Y_DESC') return b.ret3Y - a.ret3Y;
         if (sortMode === 'ROE_DESC') return (b.fundamentals.roe || -999) - (a.fundamentals.roe || -999);
         if (sortMode === 'PER_ASC') return (a.fundamentals.per || 9999) - (b.fundamentals.per || 9999);
@@ -1438,9 +1539,9 @@
       document.getElementById('macro-ticker-grid').innerHTML = macroIndices.map(m => {
         const upCol = m.up ? (krColorConvention ? 'text-rose-400' : 'text-emerald-400') : (krColorConvention ? 'text-blue-400' : 'text-rose-400');
         if (m.isModal) {
-          return `<button onclick="openMacroModal()" class="text-left px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 flex flex-col justify-center"><span class="text-[10px] font-extrabold text-amber-400 truncate">${m.label}</span><span class="text-xs font-extrabold text-white truncate">${m.value} <span class="text-[10px] text-amber-400">${m.change}</span></span></button>`;
+          return `<button onclick="openMacroModal()" class="min-w-0 text-left px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 flex flex-col justify-center overflow-hidden"><span class="text-[10px] font-extrabold text-amber-400 truncate block">${m.label}</span><span class="text-[11px] sm:text-xs font-extrabold text-white truncate block mt-0.5">${m.value} <span class="text-[10px] text-amber-400">${m.change}</span></span></button>`;
         }
-        return `<div class="px-2.5 py-1.5 rounded-xl bg-panel border border-slate-800 flex flex-col justify-center"><div class="flex items-center justify-between gap-1"><span class="text-[10px] font-bold text-slate-400 truncate">${m.label}</span><span class="text-[10px] font-extrabold ${upCol} shrink-0">${m.change}</span></div><span class="text-xs sm:text-sm font-extrabold text-white truncate mt-0.5">${m.value}</span></div>`;
+        return `<div class="min-w-0 px-2.5 py-1.5 rounded-xl bg-panel border border-slate-800 flex flex-col justify-center overflow-hidden"><div class="flex items-center justify-between gap-1 min-w-0"><span class="text-[10px] font-bold text-slate-400 truncate">${m.label}</span><span class="text-[10px] font-extrabold ${upCol} shrink-0">${m.change}</span></div><span class="text-[11px] sm:text-xs font-extrabold text-white truncate block mt-0.5">${m.value}</span></div>`;
       }).join('');
     }
 

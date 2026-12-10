@@ -113,6 +113,83 @@ def get_target_tickers():
 
     return tickers
 
+def extract_5y_financial_history(t_obj, merged_candles, info, marcap_fallback):
+    """4~5년 치 연간 재무제표와 연말 주가를 매칭해 매출·EPS·ROE·ROIC·FCF·PER·PBR·PSR 추이를 산출합니다."""
+    history = []
+    try:
+        inc = t_obj.financials
+        bal = t_obj.balance_sheet
+        cf = t_obj.cashflow
+        if inc is None or inc.empty:
+            return history
+
+        # 연도별 종가 및 발행주식수 매핑
+        shares = float(info.get("sharesOutstanding") or 0)
+        if shares <= 0 and marcap_fallback > 0 and merged_candles:
+            shares = marcap_fallback / float(merged_candles[-1][4])
+
+        year_close_map = {}
+        for c in merged_candles:
+            yr = str(c[0])[:4]
+            year_close_map[yr] = float(c[4])
+
+        cols = sorted(list(inc.columns), key=lambda x: str(x))[-5:]
+        for col in cols:
+            yr = str(col)[:4]
+            def get_val(df, keys):
+                if df is None or df.empty or col not in df.columns:
+                    return None
+                for k in keys:
+                    if k in df.index:
+                        v = df.loc[k, col]
+                        if v is not None and not pd.isna(v):
+                            return float(v)
+                return None
+
+            rev = get_val(inc, ["Total Revenue", "Operating Revenue"])
+            net_inc = get_val(inc, ["Net Income", "Net Income Common Stockholders"])
+            ebit = get_val(inc, ["EBIT", "Operating Income"])
+            eps = get_val(inc, ["Diluted EPS", "Basic EPS"])
+            if eps is None and net_inc is not None and shares > 0:
+                eps = net_inc / shares
+
+            equity = get_val(bal, ["Stockholders Equity", "Total Equity Gross Minority Interest", "Common Stock Equity"])
+            total_debt = get_val(bal, ["Total Debt", "Long Term Debt"]) or 0.0
+            cash = get_val(bal, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"]) or 0.0
+
+            ocf = get_val(cf, ["Operating Cash Flow", "Total Cash From Operating Activities"])
+            capex = get_val(cf, ["Capital Expenditure", "Capital Expenditures"])
+            fcf = get_val(cf, ["Free Cash Flow"])
+            if fcf is None and ocf is not None:
+                fcf = ocf - abs(capex or 0.0)
+
+            roe = (net_inc / equity * 100.0) if (net_inc is not None and equity and equity > 0) else None
+            invested_cap = (equity or 0.0) + total_debt - cash
+            nopat = (ebit * 0.78) if ebit is not None else None
+            roic = (nopat / invested_cap * 100.0) if (nopat is not None and invested_cap > 0) else None
+
+            yr_price = year_close_map.get(yr) or (float(merged_candles[-1][4]) if merged_candles else 0.0)
+            per = (yr_price / eps) if (yr_price > 0 and eps and eps > 0) else None
+            bps = (equity / shares) if (equity and shares > 0) else None
+            pbr = (yr_price / bps) if (yr_price > 0 and bps and bps > 0) else None
+            sps = (rev / shares) if (rev and shares > 0) else None
+            psr = (yr_price / sps) if (yr_price > 0 and sps and sps > 0) else None
+
+            history.append({
+                "year": yr,
+                "rev": round(rev, 0) if rev is not None else None,
+                "eps": round(eps, 2) if eps is not None else None,
+                "roe": round(roe, 1) if roe is not None else None,
+                "roic": round(roic, 1) if roic is not None else None,
+                "fcf": round(fcf, 0) if fcf is not None else None,
+                "per": round(per, 1) if per is not None else None,
+                "pbr": round(pbr, 2) if pbr is not None else None,
+                "psr": round(psr, 1) if psr is not None else None
+            })
+    except Exception:
+        pass
+    return history
+
 def load_existing_db():
     if not os.path.exists(DB_PATH):
         return {"updated_at": "", "macro": {}, "releases": [], "stocks": {}}
@@ -177,13 +254,36 @@ def main():
                 roe_raw = info.get("returnOnEquity")
                 roe = round(float(roe_raw) * 100, 1) if roe_raw is not None and not pd.isna(roe_raw) else (fund.get("roe") or 0)
                 mcap = info.get("marketCap") or marcap_krx or fund.get("marcap") or 0
+
+                # Analyst Target Price Range
+                t_low = info.get("targetLowPrice")
+                t_mean = info.get("targetMeanPrice")
+                t_high = info.get("targetHighPrice")
+                t_cnt = info.get("numberOfAnalystOpinions")
+                target_obj = fund.get("target") or {}
+                if t_mean and not pd.isna(t_mean):
+                    target_obj = {
+                        "low": round(float(t_low), 2) if t_low and not pd.isna(t_low) else round(float(t_mean) * 0.8, 2),
+                        "mean": round(float(t_mean), 2),
+                        "high": round(float(t_high), 2) if t_high and not pd.isna(t_high) else round(float(t_mean) * 1.25, 2),
+                        "count": int(t_cnt) if t_cnt and not pd.isna(t_cnt) else 0
+                    }
+
+                # 5-Year Financial & Valuation Factor Moving History
+                hist_5y = existing.get("fundamentals", {}).get("history", [])
+                new_hist = extract_5y_financial_history(t_obj, merged_candles, info, mcap)
+                if new_hist:
+                    hist_5y = new_hist
+
                 fund = {
                     "per": round(float(per), 1) if per and not pd.isna(per) else 0,
                     "forwardPe": round(float(fpe), 1) if fpe and not pd.isna(fpe) else 0,
                     "pbr": round(float(pbr), 2) if pbr and not pd.isna(pbr) else 0,
                     "psr": round(float(psr), 1) if psr and not pd.isna(psr) else 0,
                     "roe": float(roe),
-                    "marcap": float(mcap)
+                    "marcap": float(mcap),
+                    "target": target_obj,
+                    "history": hist_5y
                 }
             except Exception:
                 if marcap_krx and not fund.get("marcap"):

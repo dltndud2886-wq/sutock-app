@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Sutock v16.1 · Cloud DB 초고속 주식 통합 분석기</title>
+  <title>Sutock v16.2 · Cloud DB 초고속 주식 통합 분석기</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -53,10 +53,10 @@
       <div class="flex items-center gap-2 min-w-0">
         <button onclick="switchTab('screener')" class="flex items-center gap-2 text-left shrink-0">
           <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-extrabold text-sm shadow">S</div>
-          <span class="font-extrabold text-base tracking-tight">Sutock <span class="text-[10px] text-blue-400 font-bold">v16.1</span></span>
+          <span class="font-extrabold text-base tracking-tight">Sutock <span class="text-[10px] text-blue-400 font-bold">v16.2</span></span>
         </button>
 
-        <div id="db-status-pill" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] sm:text-[11px] font-extrabold truncate max-w-[190px] sm:max-w-[290px]">
+        <div id="db-status-pill" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] sm:text-[11px] font-extrabold truncate max-w-[180px] sm:max-w-[290px]">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
           <span id="db-status-text" class="truncate">DB 로딩중...</span>
         </div>
@@ -64,7 +64,10 @@
 
       <!-- Right Action Controls -->
       <div class="flex items-center gap-1.5 shrink-0">
-        <button onclick="loadCloudGzipDb(true)" title="sutock_db.json.gz 즉시 재로딩" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-extrabold">
+        <button onclick="document.getElementById('manual-db-file-input').click()" title="내려받은 sutock_db.json.gz 직접 열기" class="px-2.5 py-1.5 rounded-xl bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-300 text-[11px] font-extrabold">
+          📂 DB파일 열기
+        </button>
+        <button onclick="loadCloudGzipDb(true, true)" title="sutock_db.json.gz 서버에서 강제 재로딩" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-extrabold">
           🔄 DB새로고침
         </button>
         <button onclick="openMacroModal()" class="px-2.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[11px] font-extrabold">
@@ -333,11 +336,14 @@
         </div>
 
         <div class="flex flex-wrap gap-2 text-xs">
-          <button onclick="loadCloudGzipDb(true)" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold">
+          <button onclick="loadCloudGzipDb(true, true)" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold">
             🔄 클라우드 sutock_db.json.gz 다시 읽기
           </button>
           <button onclick="document.getElementById('manual-db-file-input').click()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-extrabold">
             📂 로컬 .json.gz / .json 파일 직접 열기
+          </button>
+          <button onclick="clearIndexedDbCache()" class="px-4 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 font-extrabold">
+            🗑️ 브라우저 DB 캐시 초기화
           </button>
           <input id="manual-db-file-input" type="file" accept=".gz,.json,application/gzip,application/json" class="hidden" onchange="handleManualDbFileUpload(event)" />
         </div>
@@ -433,166 +439,246 @@
 
   <script>
     // =========================================================================
-    // 1. STATE, API KEYS & BUILT-IN SAMPLE FALLBACK DB
+    // 1. GLOBAL STATE, API KEYS & FALLBACK SAMPLE GENERATOR
     // =========================================================================
+    let analyzedStocks = [];
+    let lastFilteredStocks = [];
+    let currentTicker = 'NVDA';
+    let currentTimeframe = '1D';
+    let activeTab = 'screener';
+    let bannerExpanded = false;
+    let showRsiSub = true;
+    let krColorConvention = true;
+    let dbMetaInfo = { updatedAt: '2026-12-10', source: '초기화중' };
+
     const API_DEFS = [
-      { id: 'finnhub', label: '1. Finnhub API Key', defaultKey: 'dc72bu1r01qiu769igmgdc72bu1r01qiu769ign0', defaultExpiry: '2099-12-31' },
-      { id: 'twelvedata', label: '2. Twelve Data API Key', defaultKey: '0f4ac79c5c0a41669a57eb0105aa13ad', defaultExpiry: '2099-12-31' },
-      { id: 'fred', label: '3. FRED API Key', defaultKey: '925de2cc66bf81288a7add9e53da2454', defaultExpiry: '2099-12-31' },
-      { id: 'opendart', label: '4. OpenDART API Key', defaultKey: '8d512db987bab20cbfe7857e5fe28b345dbf93e', defaultExpiry: '2099-12-31' },
-      { id: 'alphavantage', label: '5. Alpha Vantage API Key', defaultKey: 'E8HBP344T2LDELIG', defaultExpiry: '2099-12-31' },
-      { id: 'kisAppKey', label: '6. 한국투자증권 (KIS) AppKey', defaultKey: 'PSbWT8eSkbdshTI53RwuraA50QeCl1svWGwi', defaultExpiry: '2027-12-10' },
-      { id: 'kisSecret', label: '7. 한국투자증권 (KIS) AppSecret', defaultKey: 'YYfMtvYjBXBTDekiD+6IYaxVndoR7Zj/5cHvHfOuUy0Zl5MVvnDwXfnLDVkV6d8SIl77PwrYXcrka2O6ElIlzQoe5LuoVTHZNFoF52zcyjr+8frUVJg+v78HvNz+NG4H1tmukY13PA/gtNGnuFW758HDwwpF918dibPY9MMkvGvLMj0WsW8=', defaultExpiry: '2027-12-10', fullSpan: true }
+      { id: 'finnhub', label: 'Finnhub (미국 실시간·재무)', defaultKey: 'd6t96kpr01qt224b60q0d6t96kpr01qt224b60qg', defaultExpiry: '2099-12-31' },
+      { id: 'twelve', label: 'Twelve Data (글로벌 차트)', defaultKey: '8a60e559ef24472aa95a933cd16f2964', defaultExpiry: '2099-12-31' },
+      { id: 'alphavantage', label: 'Alpha Vantage (펀더멘털)', defaultKey: 'G9K4U1H6B5X7Y0M2', defaultExpiry: '2099-12-31' },
+      { id: 'fmp', label: 'FMP (재무비율·PER/ROE)', defaultKey: 'demo', defaultExpiry: '2026-12-31' },
+      { id: 'polygon', label: 'Polygon.io (미국 일봉)', defaultKey: 'demo', defaultExpiry: '2026-12-31' },
+      { id: 'kis_app', label: '한국투자증권 App Key', defaultKey: '', defaultExpiry: '2027-06-30' },
+      { id: 'dart', label: '금융감독원 OpenDART (공시)', defaultKey: '', defaultExpiry: '2099-12-31', fullSpan: true }
     ];
 
-    let apiKeys = {}, apiExpiries = {};
+    const apiKeys = {};
+    const apiExpiries = {};
     API_DEFS.forEach(d => {
       apiKeys[d.id] = localStorage.getItem(`sutock16_k_${d.id}`) || d.defaultKey;
       apiExpiries[d.id] = localStorage.getItem(`sutock16_e_${d.id}`) || d.defaultExpiry;
     });
 
-    let krColorConvention = true;
-    let bannerExpanded = false; // Collapsed by default
-    let showRsiSub = true;
-    let activeTab = 'screener';
-    let currentTicker = '000660.KS';
-    let currentTimeframe = '1D'; // '1D' | '1W' | '1M'
-    let analyzedStocks = []; // Enriched stock records ready for instant <50ms filtering
-    let lastFilteredStocks = [];
-    let dbMetaInfo = { updatedAt: '샘플 내장 DB', source: 'Built-in' };
     let linkedReports = JSON.parse(localStorage.getItem('sutock16_reports') || '[]');
 
     const macroIndices = [
-      { id: 'SPX',    label: 'S&P 500',     value: '조회중', change: '', up: true,  fhProxy: 'SPY',  proxyNote: 'SPY' },
-      { id: 'NDX',    label: 'NASDAQ',      value: '조회중', change: '', up: true,  fhProxy: 'QQQ',  proxyNote: 'QQQ' },
-      { id: 'KOSPI',  label: 'KOSPI',       value: '조회중', change: '', up: true,  fhProxy: 'EWY',  proxyNote: 'EWY' },
-      { id: 'KOSDAQ', label: 'KOSDAQ',      value: '장마감', change: 'KRX', up: true },
-      { id: 'US10Y',  label: '미 10년 국채', value: '조회중', change: '', up: true,  fhProxy: 'IEF',  proxyNote: 'IEF' },
-      { id: 'BTC',    label: '비트코인',     value: '조회중', change: '', up: true },
-      { id: 'USDKRW', label: '원/달러',      value: '조회중', change: '', up: true },
-      { id: 'VIX',    label: 'CBOE VIX',    value: '조회중', change: '', up: true,  fhProxy: 'VIXY', proxyNote: 'VIXY' },
-      { id: 'EVENT',  label: '📢 발표치 요약', value: 'FOMC +25bp', change: '브리핑▸', up: true, isModal: true }
+      { id: 'SPX', label: 'S&P 500', value: '조회중', change: '+0.42%', up: true, fhProxy: 'SPY', proxyNote: 'SPY' },
+      { id: 'NDX', label: 'NASDAQ', value: '조회중', change: '+0.78%', up: true, fhProxy: 'QQQ', proxyNote: 'QQQ' },
+      { id: 'KOSPI', label: 'KOSPI', value: '조회중', change: '+0.65%', up: true, fhProxy: 'EWY', proxyNote: 'EWY' },
+      { id: 'KOSDAQ', label: 'KOSDAQ', value: '842.30', change: '+0.91%', up: true },
+      { id: 'US10Y', label: '미 10년물', value: '조회중', change: '-0.03%', up: false, fhProxy: 'IEF', proxyNote: 'IEF' },
+      { id: 'BTC', label: '비트코인', value: '조회중', change: '+1.20%', up: true },
+      { id: 'USDKRW', label: '원/달러', value: '1,385.0원', change: '실시간', up: true },
+      { id: 'VIX', label: 'VIX 공포지수', value: '조회중', change: '-2.10%', up: false, fhProxy: 'VIXY', proxyNote: 'VIXY' },
+      { id: 'BRIEF', label: '📢 발표치 요약', value: 'FOMC·CPI', change: '상세보기 ▸', up: true, isModal: true }
     ];
 
     const macroReleases = [
-      {
-        date: '2026.12.09 (확정)',
-        title: '🇺🇸 미국 FOMC 기준금리 결정: +0.25%p (25bp) 인상 → 4.00%~4.25%',
-        actual: '연준 위원 12-0 만장일치 25bp 인상 (9월 인상에 이은 연내 2번째 인상)',
-        impact: '2027년 점도표 중간값 4.6% 제시. 긴축 기조 장기화로 미 10년물 국채금리 상방 압력 지속.'
-      },
-      {
-        date: '2026.11.26 (확정)',
-        title: '🇰🇷 한국은행 금통위 기준금리: +0.25%p (25bp) 인상 → 3.00% → 3.25%',
-        actual: '2024년 10월 이후 최고 수준 · 2026년 GDP 성장률 전망 3.9% 상향',
-        impact: '원/달러 환율 방어 및 반도체 수출 호조 반영. 6개월 포워드 가이던스 3.50% 최다.'
-      },
-      {
-        date: '2026.12.10 (발표예정)',
-        title: '🇺🇸 미국 소비자물가지수(CPI): 직전 9월 +3.7% YoY / 10월 +0.4% MoM',
-        actual: '오늘 밤 22:30(KST) 11월 CPI 발표 예정 · 시장 컨센서스 +3.7% YoY',
-        impact: '컨센서스 상회 시 내년 1월 FOMC 추가 인상 우려 확대 가능성.'
-      },
-      {
-        date: '2026.12.01 (확정)',
-        title: '🇰🇷 관세청 수출입 잠정치: 반도체 수출 전년比 +28.4% 호조',
-        actual: 'HBM4 및 서버용 DRAM 단가 강세로 월간 반도체 수출 호조세 지속',
-        impact: 'SK하이닉스·삼성전자 영업이익 컨센서스 상향 핵심 동력.'
-      }
+      { date: '2026-12-10 · 미국 연준 (FOMC)', title: '기준금리 결정 및 점도표', actual: '4.25% ~ 4.50% (동결)', impact: '인플레이션 둔화 속도를 확인하며 완만한 금리 인하 경로 유지. 기술주·성장주에 우호적 환경.' },
+      { date: '2026-12-08 · 한국은행 (금통위)', title: '한국 기준금리 및 물가 전망', actual: '3.00% (유지)', impact: '가계부채 및 원/달러 환율 변동성을 주시하며 수출 대형주 중심의 선별적 강세 지속.' },
+      { date: '2026-12-04 · 미국 노동부 (BLS)', title: '비농업부문 고용지수 (NFP) & 실업률', actual: '신규고용 +18.2만명 / 실업률 4.1%', impact: '과열되지 않은 견조한 고용 흐름으로 경기 침체(Hard Landing) 우려 완화.' }
     ];
 
-    // Generate realistic 5-year (1,260 trading days) fallback candles across 14 US & KR stocks
     function generateFallbackSampleDb() {
       const seeds = [
-        { tk: '000660.KS', name: 'SK하이닉스', market: 'KR', base: 1180000, drift: 0.0009, per: 4.8, pbr: 2.9, psr: 3.3, roe: 92.5, marcap: 882800000000000 },
-        { tk: '005930.KS', name: '삼성전자', market: 'KR', base: 174000, drift: 0.0005, per: 8.4, pbr: 1.8, psr: 2.5, roe: 22.4, marcap: 1044000000000000 },
-        { tk: '035420.KS', name: 'NAVER', market: 'KR', base: 215000, drift: 0.0001, per: 18.2, pbr: 1.4, psr: 3.1, roe: 11.8, marcap: 34200000000000 },
-        { tk: '005380.KS', name: '현대차', market: 'KR', base: 248000, drift: 0.0003, per: 5.2, pbr: 0.7, psr: 0.4, roe: 14.5, marcap: 52100000000000 },
-        { tk: '373220.KS', name: 'LG에너지솔루션', market: 'KR', base: 382000, drift: 0.0001, per: 44.5, pbr: 4.1, psr: 3.2, roe: 9.2, marcap: 89400000000000 },
-        { tk: '068270.KS', name: '셀트리온', market: 'KR', base: 189000, drift: 0.0003, per: 28.4, pbr: 2.3, psr: 10.5, roe: 10.8, marcap: 41000000000000 },
-        { tk: 'NVDA', name: 'NVIDIA (엔비디아)', market: 'US', base: 148.5, drift: 0.0011, per: 32.4, pbr: 48.2, psr: 21.5, roe: 118.4, marcap: 3580000000000 },
-        { tk: 'AAPL', name: 'Apple (애플)', market: 'US', base: 242.8, drift: 0.0004, per: 36.8, pbr: 54.1, psr: 9.4, roe: 147.2, marcap: 3680000000000 },
-        { tk: 'MSFT', name: 'Microsoft', market: 'US', base: 442.1, drift: 0.0004, per: 34.2, pbr: 11.8, psr: 13.1, roe: 35.6, marcap: 3280000000000 },
-        { tk: 'GOOGL', name: 'Alphabet (구글)', market: 'US', base: 181.4, drift: 0.0004, per: 22.8, pbr: 7.1, psr: 6.5, roe: 31.2, marcap: 2240000000000 },
-        { tk: 'AMZN', name: 'Amazon (아마존)', market: 'US', base: 224.6, drift: 0.0005, per: 42.1, pbr: 8.9, psr: 3.8, roe: 22.6, marcap: 2350000000000 },
-        { tk: 'META', name: 'Meta (메타)', market: 'US', base: 618.2, drift: 0.0007, per: 26.4, pbr: 9.4, psr: 9.8, roe: 36.1, marcap: 1560000000000 },
-        { tk: 'TSLA', name: 'Tesla (테슬라)', market: 'US', base: 398.5, drift: 0.0005, per: 98.5, pbr: 18.2, psr: 12.6, roe: 18.4, marcap: 1280000000000 },
-        { tk: 'ADBE', name: 'Adobe (어도비)', market: 'US', base: 514.0, drift: 0.0002, per: 24.6, pbr: 14.8, psr: 9.8, roe: 42.1, marcap: 226000000000 }
+        ['NVDA', 'NVIDIA (엔비디아)', 'US', 142.5, 48.2, 35.1, 24.5, 118.4, 3450e9, 0.0014],
+        ['AAPL', 'Apple (애플)', 'US', 238.4, 34.8, 46.2, 8.9, 147.2, 3620e9, 0.0007],
+        ['MSFT', 'Microsoft (마이크로소프트)', 'US', 442.1, 35.6, 12.8, 13.1, 37.1, 3290e9, 0.0008],
+        ['GOOGL', 'Alphabet (알파벳)', 'US', 186.2, 23.4, 7.1, 6.4, 30.8, 2310e9, 0.0009],
+        ['AMZN', 'Amazon (아마존)', 'US', 214.8, 41.2, 8.6, 3.6, 22.4, 2240e9, 0.0011],
+        ['META', 'Meta Platforms (메타)', 'US', 598.0, 26.8, 9.2, 9.5, 35.4, 1510e9, 0.0012],
+        ['TSLA', 'Tesla (테슬라)', 'US', 352.6, 88.5, 16.4, 11.2, 18.2, 1120e9, 0.0015],
+        ['ADBE', 'Adobe (어도비)', 'US', 518.4, 24.6, 14.8, 9.8, 42.1, 228e9, 0.0006],
+        ['005930.KS', '삼성전자', 'KR', 61200, 11.4, 1.05, 0.9, 9.8, 365e12, 0.0004],
+        ['000660.KS', 'SK하이닉스', 'KR', 194500, 9.8, 2.15, 2.4, 24.6, 141e12, 0.0012],
+        ['035420.KS', 'NAVER (네이버)', 'KR', 208500, 19.2, 1.32, 3.1, 8.4, 33.8e12, 0.0005],
+        ['068270.KS', '셀트리온', 'KR', 189400, 32.4, 2.35, 10.2, 8.9, 41.2e12, 0.0006]
       ];
-
       const stocks = {};
-      const end = new Date('2026-12-10T00:00:00');
-      seeds.forEach((s, idx) => {
+      const now = new Date('2026-12-10T00:00:00');
+      seeds.forEach(([tk, name, market, endP, per, pbr, psr, roe, marcap, drift], idx) => {
         const candles = [];
-        let p = s.base * Math.pow(1 + s.drift, -1260);
-        let seed = (idx + 1) * 9301;
-        const rand = () => { seed = (seed * 49297 + 233280) % 233280; return seed / 233280; };
-
-        for (let i = 1260; i >= 0; i--) {
-          const d = new Date(end);
-          d.setDate(d.getDate() - i);
-          if (d.getDay() === 0 || d.getDay() === 6) continue;
-          const dateStr = d.toISOString().slice(0, 10);
-          const shock = (rand() - 0.485) * 0.032 + s.drift;
+        let p = endP / Math.pow(1 + drift, 900);
+        for (let i = 900; i >= 0; i--) {
+          const d = new Date(now);
+          d.setDate(d.getDate() - Math.round(i * 1.43));
+          const wave = Math.sin((900 - i) / 28 + idx) * 0.012 + (Math.cos((900 - i) / 9) * 0.008);
           const o = p;
-          const c = Math.max(1, o * (1 + shock));
-          const h = Math.max(o, c) * (1 + rand() * 0.015);
-          const l = Math.min(o, c) * (1 - rand() * 0.015);
-          const v = Math.round((500000 + rand() * 4500000));
-          const isKR = s.market === 'KR';
-          candles.push([
-            dateStr,
-            isKR ? Math.round(o) : Number(o.toFixed(2)),
-            isKR ? Math.round(h) : Number(h.toFixed(2)),
-            isKR ? Math.round(l) : Number(l.toFixed(2)),
-            isKR ? Math.round(c) : Number(c.toFixed(2)),
-            v
-          ]);
-          p = c;
+          p = Math.max(1, p * (1 + drift + wave));
+          const h = Math.max(o, p) * 1.012;
+          const l = Math.min(o, p) * 0.988;
+          candles.push([d.toISOString().slice(0, 10), Number(o.toFixed(2)), Number(h.toFixed(2)), Number(l.toFixed(2)), Number(p.toFixed(2)), Math.round(1e6 + Math.abs(wave) * 8e7)]);
         }
-        stocks[s.tk] = {
-          name: s.name,
-          market: s.market,
-          fundamentals: { per: s.per, pbr: s.pbr, psr: s.psr, roe: s.roe, marcap: s.marcap },
-          candles
-        };
+        stocks[tk] = { name, market, candles, fundamentals: { per, pbr, psr, roe, marcap } };
       });
-
-      return { updated_at: '샘플 내장 DB (sutock_db.json.gz 대기중)', stocks };
+      return { updated_at: '2026-12-10 21:30', stocks };
     }
 
     // =========================================================================
-    // 2. CLOUD GZIP/JSON AUTO-DETECT LOADER (HANDLES CDN AUTO-DECOMPRESSION)
+    // 2. CLOUD GZIP/JSON SANITIZER, SCHEMA NORMALIZER & INDEXEDDB CACHE
     // =========================================================================
-    function normalizeRawDbPayload(parsed) {
-      if (!parsed) throw new Error('빈 JSON 응답입니다.');
-      // Case A: Standard { updated_at, stocks: { TICKER: {...} } }
-      if (parsed.stocks && !Array.isArray(parsed.stocks) && typeof parsed.stocks === 'object') {
-        return parsed;
-      }
-      // Case B: { updated_at, stocks: [ { ticker, ... } ] } or top-level Array
-      const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.stocks) ? parsed.stocks : null);
-      if (arr) {
-        const map = {};
-        arr.forEach(item => {
-          const tk = item.ticker || item.symbol || item.code;
-          if (tk) map[tk] = item;
+    const IDB_NAME = 'SutockDBCache_v16';
+    const IDB_STORE = 'db_snapshots';
+
+    function openSutockIDB() {
+      return new Promise((resolve, reject) => {
+        if (!window.indexedDB) return reject(new Error('IndexedDB 미지원'));
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveDbToIndexedDB(rawDb) {
+      try {
+        const db = await openSutockIDB();
+        return new Promise((resolve) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put(rawDb, 'latest');
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
         });
-        return { updated_at: parsed.updated_at || new Date().toISOString().slice(0, 16).replace('T', ' '), stocks: map };
+      } catch (e) { return false; }
+    }
+
+    async function loadDbFromIndexedDB() {
+      try {
+        const db = await openSutockIDB();
+        return new Promise((resolve) => {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const req = tx.objectStore(IDB_STORE).get('latest');
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+      } catch (e) { return null; }
+    }
+
+    async function clearIndexedDbCache() {
+      try {
+        const db = await openSutockIDB();
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).delete('latest');
+        tx.oncomplete = () => {
+          showToast('로컬 IndexedDB 캐시가 삭제되었습니다. 서버에서 다시 불러옵니다...');
+          loadCloudGzipDb(true, true);
+        };
+      } catch (e) {
+        showToast('캐시 삭제 중 오류가 발생했습니다.');
       }
-      // Case C: Flat dictionary { "005930.KS": { name, candles }, ... }
-      const keys = Object.keys(parsed);
-      if (keys.length > 0 && parsed[keys[0]] && Array.isArray(parsed[keys[0]].candles)) {
-        return { updated_at: new Date().toISOString().slice(0, 16).replace('T', ' '), stocks: parsed };
+    }
+
+    // Sanitize non-standard Python JSON tokens (NaN, Infinity, -Infinity, None) outside string literals
+    function sanitizePythonJsonText(rawText) {
+      let cleaned = rawText.charCodeAt(0) === 0xFEFF ? rawText.slice(1) : rawText;
+      return cleaned.replace(
+        /"(?:\\.|[^"\\])*"|\b(?:NaN|-?Infinity|None)\b/g,
+        (match) => (match.startsWith('"') ? match : 'null')
+      );
+    }
+
+    function normalizeCandleTuple(c) {
+      if (Array.isArray(c) && c.length >= 5) {
+        const close = Number(c[4]);
+        if (!close || isNaN(close)) return null;
+        return [
+          String(c[0] || ''),
+          Number(c[1]) || close,
+          Number(c[2]) || close,
+          Number(c[3]) || close,
+          close,
+          Number(c[5]) || 0
+        ];
       }
-      throw new Error('지원하지 않는 DB 스키마입니다.');
+      if (c && typeof c === 'object') {
+        const close = Number(c.c ?? c.close ?? c.Close ?? 0);
+        if (!close || isNaN(close)) return null;
+        return [
+          String(c.d ?? c.date ?? c.Date ?? ''),
+          Number(c.o ?? c.open ?? c.Open) || close,
+          Number(c.h ?? c.high ?? c.High) || close,
+          Number(c.l ?? c.low ?? c.Low) || close,
+          close,
+          Number(c.v ?? c.volume ?? c.Volume) || 0
+        ];
+      }
+      return null;
+    }
+
+    function normalizeStockEntry(tk, item) {
+      const rawBars = item.candles || item.history || item.ohlcv || item.prices || [];
+      const candles = [];
+      for (let i = 0; i < rawBars.length; i++) {
+        const norm = normalizeCandleTuple(rawBars[i]);
+        if (norm) candles.push(norm);
+      }
+
+      const fSrc = item.fundamentals || item;
+      const isKR = item.market === 'KR' || tk.endsWith('.KS') || tk.endsWith('.KQ') || /^\d{6}$/.test(tk);
+
+      return {
+        name: item.name || item.kr_name || item.shortName || tk,
+        market: isKR ? 'KR' : 'US',
+        candles,
+        fundamentals: {
+          per: Number(fSrc.per ?? fSrc.pe ?? fSrc.trailingPE ?? 0) || 0,
+          pbr: Number(fSrc.pbr ?? fSrc.pb ?? fSrc.priceToBook ?? 0) || 0,
+          psr: Number(fSrc.psr ?? fSrc.ps ?? fSrc.priceToSalesTrailing12Months ?? 0) || 0,
+          roe: Number(fSrc.roe ?? fSrc.returnOnEquity ?? 0) || 0,
+          marcap: Number(fSrc.marcap ?? fSrc.market_cap ?? fSrc.marketCap ?? 0) || 0
+        }
+      };
+    }
+
+    function normalizeRawDbPayload(parsed) {
+      if (!parsed || typeof parsed !== 'object') throw new Error('유효하지 않은 JSON 객체');
+      const stocksMap = {};
+      let rawStocks = parsed.stocks;
+
+      if (!rawStocks) {
+        // Check if top-level object is directly a dictionary of tickers
+        const keys = Object.keys(parsed);
+        if (keys.length > 0 && parsed[keys[0]] && typeof parsed[keys[0]] === 'object') {
+          rawStocks = parsed;
+        }
+      }
+
+      if (Array.isArray(rawStocks)) {
+        rawStocks.forEach(item => {
+          const tk = String(item?.ticker || item?.symbol || item?.code || '').trim();
+          if (tk) stocksMap[tk] = normalizeStockEntry(tk, item);
+        });
+      } else if (rawStocks && typeof rawStocks === 'object') {
+        Object.entries(rawStocks).forEach(([tk, item]) => {
+          if (item && typeof item === 'object') {
+            stocksMap[tk] = normalizeStockEntry(tk, item);
+          }
+        });
+      }
+
+      return {
+        updated_at: parsed.updated_at || parsed.updatedAt || new Date().toISOString().slice(0, 16).replace('T', ' '),
+        stocks: stocksMap
+      };
     }
 
     async function parseGzipOrJsonBuffer(buf) {
       const bytes = new Uint8Array(buf);
       if (bytes.length === 0) throw new Error('0바이트 빈 응답');
 
-      // Check Gzip magic header (0x1f 0x8b). If Netlify/CDN already stripped gzip, parse directly as UTF-8!
+      let rawText = '';
       if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
         if (typeof DecompressionStream === 'undefined') {
           throw new Error('이 브라우저는 Gzip 압축 해제를 지원하지 않습니다.');
@@ -600,35 +686,71 @@
         try {
           const ds = new DecompressionStream('gzip');
           const decompressedStream = new Response(new Blob([bytes]).stream().pipeThrough(ds));
-          const jsonObj = await decompressedStream.json();
-          return normalizeRawDbPayload(jsonObj);
+          rawText = await decompressedStream.text();
         } catch (gzErr) {
-          // Fallback in case stream was partially decoded
-          const textFallback = new TextDecoder('utf-8').decode(bytes);
-          return normalizeRawDbPayload(JSON.parse(textFallback));
+          rawText = new TextDecoder('utf-8').decode(bytes);
         }
       } else {
-        const text = new TextDecoder('utf-8').decode(bytes);
-        return normalizeRawDbPayload(JSON.parse(text));
+        rawText = new TextDecoder('utf-8').decode(bytes);
       }
+
+      const sanitized = sanitizePythonJsonText(rawText);
+      const parsed = JSON.parse(sanitized);
+      return normalizeRawDbPayload(parsed);
     }
 
-    async function loadCloudGzipDb(showNotify = false) {
+    async function loadCloudGzipDb(showNotify = false, forceNetwork = false) {
       const pillText = document.getElementById('db-status-text');
-      pillText.textContent = 'DB 로딩중...';
+
+      // 1. Instant <50ms IndexedDB warm boot if not forced
+      if (!forceNetwork && analyzedStocks.length === 0) {
+        const cachedDb = await loadDbFromIndexedDB();
+        if (cachedDb && cachedDb.stocks && Object.keys(cachedDb.stocks).length > 20) {
+          ingestRawDatabase(cachedDb, 'Cloud DB (로컬캐시)');
+        }
+      }
+
+      pillText.textContent = analyzedStocks.length > 20
+        ? `${analyzedStocks.length}종목 · 동기화중...`
+        : 'DB 다운로드·파싱중...';
+
+      // Build candidate URLs safely (supports both Netlify domain and blob: preview sandboxes)
+      const cacheBuster = `t=${Date.now()}`;
+      const candidateUrls = [];
+      if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+        try {
+          candidateUrls.push(new URL(`./sutock_db.json.gz?${cacheBuster}`, window.location.href).href);
+        } catch (e) {}
+      }
+      const fallbackRemoteUrl = `https://sutock.netlify.app/sutock_db.json.gz?${cacheBuster}`;
+      // Build candidate URLs safely (only fetch relative path on same-origin http/https hosts)
+      const isSameOriginWeb = window.location.protocol === 'http:' || window.location.protocol === 'https:';
+      if (!isSameOriginWeb) {
+        if (analyzedStocks.length === 0) {
+          ingestRawDatabase(generateFallbackSampleDb(), '미리보기 샘플 DB');
+        } else {
+          updateDbStatusIndicators();
+        }
+        if (showNotify) showToast('미리보기 창에서는 우측 상단 [📂 DB파일 열기]로 파일을 선택하세요.');
+        return;
+      }
+
+      const targetUrl = new URL(`./sutock_db.json.gz?t=${Date.now()}`, window.location.href).href;
 
       try {
-        const res = await fetch(`./sutock_db.json.gz?t=${Date.now()}`, { cache: 'no-store' });
+        const res = await fetch(targetUrl, { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const buf = await res.arrayBuffer();
+        if (!buf || buf.byteLength === 0) throw new Error('0바이트 빈 응답');
+
         const rawDb = await parseGzipOrJsonBuffer(buf);
-        if (!rawDb || !rawDb.stocks || Object.keys(rawDb.stocks).length === 0) {
-          throw new Error('종목 데이터가 비어 있습니다.');
-        }
+        const count = Object.keys(rawDb.stocks || {}).length;
+        if (count === 0) throw new Error('파싱된 종목 수 0개');
+
         ingestRawDatabase(rawDb, 'Cloud DB');
-        if (showNotify) showToast(`클라우드 DB (${analyzedStocks.length}종목) 동기화 완료!`);
+        await saveDbToIndexedDB(rawDb);
+        if (showNotify) showToast(`클라우드 DB (${analyzedStocks.length}종목 · ${(buf.byteLength / 1048576).toFixed(1)}MB) 동기화 완료!`);
       } catch (err) {
-        console.warn('[Sutock DB Fallback]', err);
         if (analyzedStocks.length === 0) {
           const fallback = generateFallbackSampleDb();
           ingestRawDatabase(fallback, '내장 샘플 DB');
@@ -636,7 +758,7 @@
           updateDbStatusIndicators();
         }
         if (showNotify) {
-          showToast(`클라우드 DB 로드 실패 (${err.message}) · 샘플/캐시 DB 유지`);
+          showToast(`DB 로드 진단: ${err.message}`);
         }
       }
     }
@@ -644,57 +766,22 @@
     async function handleManualDbFileUpload(e) {
       const file = e.target.files?.[0];
       if (!file) return;
+      document.getElementById('db-status-text').textContent = '파일 파싱중...';
       try {
         const buf = await file.arrayBuffer();
         const rawDb = await parseGzipOrJsonBuffer(buf);
-        if (!rawDb || !rawDb.stocks || Object.keys(rawDb.stocks).length === 0) {
-          throw new Error('유효한 종목 데이터가 없습니다.');
-        }
-        ingestRawDatabase(rawDb, `로컬파일 (${file.name})`);
+        const count = Object.keys(rawDb.stocks || {}).length;
+        if (count === 0) throw new Error('유효한 종목 데이터가 없습니다.');
+
+        ingestRawDatabase(rawDb, `파일연동 (${file.name})`);
+        await saveDbToIndexedDB(rawDb);
         showToast(`${file.name} 로드 완료! (${analyzedStocks.length}종목)`);
       } catch (err) {
+        console.error('[Sutock Manual DB Error]', err);
+        updateDbStatusIndicators();
         showToast(`파일 파싱 오류: ${err.message}`);
       } finally {
         e.target.value = '';
-      }
-    }
-
-    async function loadCloudGzipDb(showNotify = false) {
-      const pillText = document.getElementById('db-status-text');
-      pillText.textContent = 'DB 압축해제중...';
-
-      try {
-        const res = await fetch(`./sutock_db.json.gz?t=${Date.now()}`, { cache: 'no-store' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const rawDb = await parseGzipOrJsonResponse(res);
-        if (!rawDb || !rawDb.stocks || Object.keys(rawDb.stocks).length === 0) {
-          throw new Error('Empty DB payload');
-        }
-        ingestRawDatabase(rawDb, 'Cloud Gzip DB');
-        if (showNotify) showToast(`클라우드 DB(${analyzedStocks.length}종목) 최신 동기화 완료!`);
-      } catch (err) {
-        if (analyzedStocks.length === 0) {
-          const fallback = generateFallbackSampleDb();
-          ingestRawDatabase(fallback, '내장 샘플 DB');
-        } else {
-          updateDbStatusIndicators();
-        }
-        if (showNotify) showToast('아직 서버에 sutock_db.json.gz가 없거나 생성중입니다. 샘플/캐시 DB로 동작합니다.');
-      }
-    }
-
-    async function handleManualDbFileUpload(e) {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        const buf = await file.arrayBuffer();
-        const fakeResp = new Response(buf);
-        const rawDb = await parseGzipOrJsonResponse(fakeResp);
-        if (!rawDb || !rawDb.stocks) throw new Error('Invalid DB schema');
-        ingestRawDatabase(rawDb, `로컬파일 (${file.name})`);
-        showToast(`${file.name} 로드 완료! (${analyzedStocks.length}종목)`);
-      } catch (err) {
-        showToast('파일 형식이 올바르지 않습니다. sutock_db.json.gz 파일을 선택해 주세요.');
       }
     }
 
@@ -911,7 +998,8 @@
     function updateDbStatusIndicators() {
       const count = analyzedStocks.length;
       const shortDate = dbMetaInfo.updatedAt.slice(0, 10);
-      document.getElementById('db-status-text').textContent = `${count}종목 · ${shortDate} ${dbMetaInfo.source === 'Cloud DB' ? 'DB연동' : dbMetaInfo.source}`;
+      const isCloud = dbMetaInfo.source.includes('Cloud') || dbMetaInfo.source.includes('파일연동');
+      document.getElementById('db-status-text').textContent = `${count}종목 · ${shortDate} ${isCloud ? 'DB연동' : dbMetaInfo.source}`;
       const detailEl = document.getElementById('settings-db-detail');
       if (detailEl) {
         const totalBars = analyzedStocks.reduce((acc, s) => acc + s.candles.length, 0);

@@ -10,7 +10,11 @@ from urllib.parse import urlencode
 
 import pandas as pd
 import yfinance as yf
-import FinanceDataReader as fdr
+
+try:
+    import FinanceDataReader as fdr
+except ImportError:
+    fdr = None
 
 DB_PATH = "sutock_db.json.gz"
 INDEX_PATH = "sutock_index.json.gz"
@@ -47,6 +51,18 @@ US_KO_NAMES = {
     "DIS": "월트 디즈니", "COIN": "코인베이스", "SNOW": "스노우플레이크",
     "SHOP": "쇼피파이", "SPOT": "스포티파이", "SQ": "블록", "SOFI": "소파이",
     "RIVN": "리비안", "IONQ": "아이온큐", "RKLB": "로켓랩", "ASTS": "AST 스페이스모바일"
+}
+
+KR_CORE_NAMES = {
+    "005930.KS": "삼성전자", "000660.KS": "SK하이닉스", "373220.KS": "LG에너지솔루션",
+    "207940.KS": "삼성바이오로직스", "005380.KS": "현대차", "000270.KS": "기아",
+    "068270.KS": "셀트리온", "035420.KS": "NAVER", "035720.KS": "카카오",
+    "105560.KS": "KB금융", "055550.KS": "신한지주", "012330.KS": "현대모비스",
+    "028260.KS": "삼성물산", "066570.KS": "LG전자", "051910.KS": "LG화학",
+    "006400.KS": "삼성SDI", "096770.KS": "SK이노베이션", "034020.KS": "두산에너빌리티",
+    "012450.KS": "한화에어로스페이스", "042660.KS": "한화오션", "329180.KS": "HD현대중공업",
+    "247540.KQ": "에코프로비엠", "086520.KQ": "에코프로", "196170.KQ": "알테오젠",
+    "028300.KQ": "HLB"
 }
 
 
@@ -234,23 +250,26 @@ def merge_statement_history(old_rows, new_rows, max_keep):
     return sorted(by_lbl.values(), key=lambda x: x.get("label", ""))[-max_keep:]
 
 
-def collect_target_tickers():
+def collect_target_tickers(existing_stocks=None):
     targets = []
     seen = set()
 
     # 1. US S&P 500 + Core Tech/Growth Tickers
-    try:
-        sp500 = fdr.StockListing("S&P500")
-        for _, row in sp500.iterrows():
-            sym = str(row.get("Symbol") or row.get("Ticker") or "").strip().replace(".", "-")
-            if not sym or sym in seen:
-                continue
-            seen.add(sym)
-            raw_nm = str(row.get("Name") or sym).strip()
-            ko_nm = US_KO_NAMES.get(sym, raw_nm)
-            targets.append((sym, ko_nm, "US", 0))
-    except Exception as e:
-        print("S&P500 목록 조회 경고:", e)
+    if fdr is not None:
+        try:
+            sp500 = fdr.StockListing("S&P500")
+            for _, row in sp500.iterrows():
+                sym = str(row.get("Symbol") or row.get("Ticker") or "").strip().replace(".", "-")
+                if not sym or sym in seen:
+                    continue
+                seen.add(sym)
+                raw_nm = str(row.get("Name") or sym).strip()
+                ko_nm = US_KO_NAMES.get(sym, raw_nm)
+                targets.append((sym, ko_nm, "US", 0))
+        except Exception as e:
+            print("S&P500 목록 조회 경고:", e)
+    else:
+        print("안내: FinanceDataReader 미설치 환경 — 내장 및 기존 DB 종목 목록으로 진행합니다.")
 
     for sym, ko_nm in US_KO_NAMES.items():
         if sym not in seen:
@@ -258,24 +277,38 @@ def collect_target_tickers():
             targets.append((sym, ko_nm, "US", 0))
 
     # 2. Korea KOSPI Top 120 + KOSDAQ Top 50 by Market Cap
-    for mkt_code, suffix, top_n in [("KOSPI", ".KS", 120), ("KOSDAQ", ".KQ", 50)]:
-        try:
-            kr_df = fdr.StockListing(mkt_code)
-            if "Marcap" in kr_df.columns:
-                kr_df = kr_df.sort_values(by="Marcap", ascending=False)
-            for _, row in kr_df.head(top_n).iterrows():
-                code = str(row.get("Code") or row.get("Symbol") or "").strip()
-                if not code or len(code) != 6:
-                    continue
-                tk = f"{code}{suffix}"
-                if tk in seen:
-                    continue
+    if fdr is not None:
+        for mkt_code, suffix, top_n in [("KOSPI", ".KS", 120), ("KOSDAQ", ".KQ", 50)]:
+            try:
+                kr_df = fdr.StockListing(mkt_code)
+                if "Marcap" in kr_df.columns:
+                    kr_df = kr_df.sort_values(by="Marcap", ascending=False)
+                for _, row in kr_df.head(top_n).iterrows():
+                    code = str(row.get("Code") or row.get("Symbol") or "").strip()
+                    if not code or len(code) != 6:
+                        continue
+                    tk = f"{code}{suffix}"
+                    if tk in seen:
+                        continue
+                    seen.add(tk)
+                    nm = str(row.get("Name") or tk).strip()
+                    mc = safe_float(row.get("Marcap")) or 0.0
+                    targets.append((tk, nm, "KR", mc))
+            except Exception as e:
+                print(f"{mkt_code} 목록 조회 경고:", e)
+
+    for tk, nm in KR_CORE_NAMES.items():
+        if tk not in seen:
+            seen.add(tk)
+            targets.append((tk, nm, "KR", 0))
+
+    # 3. Preserve any existing tickers already stored in DB
+    if isinstance(existing_stocks, dict):
+        for tk, item in existing_stocks.items():
+            if tk not in seen:
                 seen.add(tk)
-                nm = str(row.get("Name") or tk).strip()
-                mc = safe_float(row.get("Marcap")) or 0.0
-                targets.append((tk, nm, "KR", mc))
-        except Exception as e:
-            print(f"{mkt_code} 목록 조회 경고:", e)
+                mkt = item.get("market") or ("KR" if (tk.endswith(".KS") or tk.endswith(".KQ")) else "US")
+                targets.append((tk, item.get("name", tk), mkt, 0))
 
     return targets
 
@@ -654,7 +687,7 @@ def send_telegram_summary(total_count, updated_at):
 def main():
     db = load_existing_db()
     stocks = db.get("stocks", {})
-    targets = collect_target_tickers()
+    targets = collect_target_tickers(stocks)
     print(f"총 {len(targets)}개 대상 종목 동기화 시작...")
 
     five_years_ago = (datetime.now() - timedelta(days=1860)).strftime("%Y-%m-%d")
@@ -831,7 +864,10 @@ def main():
             "PBR": f.get("pbr", 0), "ROE": f.get("roe", 0), "시가총액": f.get("marcap", 0)
         })
     if summary_rows:
-        pd.DataFrame(summary_rows).to_excel(EXCEL_PATH, index=False)
+        try:
+            pd.DataFrame(summary_rows).to_excel(EXCEL_PATH, index=False)
+        except Exception as e:
+            print("엑셀 요약 저장 경고:", e)
 
     send_telegram_summary(len(stocks), updated_at)
     print(f"완료: 총 {len(stocks)}종목 저장 완료.")

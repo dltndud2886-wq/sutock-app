@@ -136,7 +136,7 @@ def load_sec_cik_map():
 
 
 def fetch_sec_edgar_fundamentals(tk, cur_px, mcap):
-    """Official SEC EDGAR XBRL fallback for US stocks when Yahoo Finance rate-limits."""
+    """Official SEC EDGAR XBRL fallback for US stocks (5Y 10-K + 20Q 10-Q)."""
     cik_map = load_sec_cik_map()
     cik = cik_map.get(tk.upper())
     if not cik:
@@ -148,48 +148,95 @@ def fetch_sec_edgar_fundamentals(tk, cur_px, mcap):
             data = json.loads(resp.read().decode("utf-8"))
         us_gaap = (data.get("facts") or {}).get("us-gaap") or {}
 
-        def get_fact_series(tags, form_type="10-K"):
-            by_period = {}
+        def parse_end_yq(end_dt):
+            yr = int(end_dt[:4])
+            mo = int(end_dt[5:7])
+            q = (mo - 1) // 3 + 1
+            return yr, q
+
+        def get_annual_series(tags):
+            by_yr = {}
             for tag in tags:
                 units = (us_gaap.get(tag) or {}).get("units") or {}
                 arr = units.get("USD") or units.get("USD/shares") or units.get("shares") or []
                 for item in arr:
-                    if item.get("form") != form_type:
+                    if item.get("form") != "10-K":
                         continue
                     end_dt = str(item.get("end") or "")
                     val = safe_float(item.get("val"))
                     if not end_dt or val is None:
                         continue
+                    start_dt = str(item.get("start") or "")
+                    if start_dt:
+                        try:
+                            days = (datetime.strptime(end_dt[:10], "%Y-%m-%d") - datetime.strptime(start_dt[:10], "%Y-%m-%d")).days
+                            if days < 320:
+                                continue
+                        except Exception:
+                            pass
                     yr = int(end_dt[:4])
-                    mo = int(end_dt[5:7])
-                    q = (mo - 1) // 3 + 1
-                    lbl = str(yr) if form_type == "10-K" else f"{str(yr)[2:]}.{q}Q"
-                    by_period[lbl] = (yr, val)
-                if by_period:
+                    by_yr[yr] = val
+                if by_yr:
                     break
-            return by_period
+            return by_yr
 
-        rev_m = get_fact_series(["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"], "10-K")
-        op_m = get_fact_series(["OperatingIncomeLoss"], "10-K")
-        ni_m = get_fact_series(["NetIncomeLoss"], "10-K")
-        eps_m = get_fact_series(["EarningsPerShareDiluted", "EarningsPerShareBasic"], "10-K")
-        eq_m = get_fact_series(["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], "10-K")
-        liab_m = get_fact_series(["Liabilities"], "10-K")
-        ocf_m = get_fact_series(["NetCashProvidedByUsedInOperatingActivities"], "10-K")
-        capex_m = get_fact_series(["PaymentsToAcquirePropertyPlantAndEquipment"], "10-K")
+        def get_quarterly_series(tags, is_instant=False):
+            by_yq = {}
+            for tag in tags:
+                units = (us_gaap.get(tag) or {}).get("units") or {}
+                arr = units.get("USD") or units.get("USD/shares") or units.get("shares") or []
+                for item in arr:
+                    form = item.get("form")
+                    if form not in ("10-Q", "10-K"):
+                        continue
+                    end_dt = str(item.get("end") or "")
+                    val = safe_float(item.get("val"))
+                    if not end_dt or val is None:
+                        continue
+                    yr, q = parse_end_yq(end_dt)
+                    if is_instant:
+                        by_yq[(yr, q)] = val
+                    else:
+                        if form != "10-Q":
+                            continue
+                        start_dt = str(item.get("start") or "")
+                        if not start_dt:
+                            continue
+                        try:
+                            days = (datetime.strptime(end_dt[:10], "%Y-%m-%d") - datetime.strptime(start_dt[:10], "%Y-%m-%d")).days
+                            if 70 <= days <= 105:
+                                by_yq[(yr, q)] = val
+                        except Exception:
+                            continue
+                if by_yq:
+                    break
+            if not is_instant:
+                ann_map = get_annual_series(tags)
+                for yr, ann_v in ann_map.items():
+                    if (yr, 4) not in by_yq and all((yr, q) in by_yq for q in (1, 2, 3)):
+                        by_yq[(yr, 4)] = ann_v - (by_yq[(yr, 1)] + by_yq[(yr, 2)] + by_yq[(yr, 3)])
+            return by_yq
 
-        labels = sorted(set(rev_m.keys()) | set(ni_m.keys()))[-5:]
+        rev_a = get_annual_series(["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"])
+        op_a = get_annual_series(["OperatingIncomeLoss"])
+        ni_a = get_annual_series(["NetIncomeLoss"])
+        eps_a = get_annual_series(["EarningsPerShareDiluted", "EarningsPerShareBasic"])
+        eq_a = get_annual_series(["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"])
+        liab_a = get_annual_series(["Liabilities"])
+        ocf_a = get_annual_series(["NetCashProvidedByUsedInOperatingActivities"])
+        capex_a = get_annual_series(["PaymentsToAcquirePropertyPlantAndEquipment"])
+
+        years = sorted(set(rev_a.keys()) | set(ni_a.keys()))[-5:]
         ann_rows = []
-        for lbl in labels:
-            yr = int(lbl)
-            rev = (rev_m.get(lbl) or (yr, None))[1]
-            op_inc = (op_m.get(lbl) or (yr, None))[1]
-            ni = (ni_m.get(lbl) or (yr, None))[1]
-            eps = (eps_m.get(lbl) or (yr, None))[1]
-            eq = (eq_m.get(lbl) or (yr, None))[1]
-            liab = (liab_m.get(lbl) or (yr, None))[1]
-            ocf = (ocf_m.get(lbl) or (yr, None))[1]
-            capex = (capex_m.get(lbl) or (yr, 0.0))[1] or 0.0
+        for yr in years:
+            rev = rev_a.get(yr)
+            op_inc = op_a.get(yr)
+            ni = ni_a.get(yr)
+            eps = eps_a.get(yr)
+            eq = eq_a.get(yr)
+            liab = liab_a.get(yr)
+            ocf = ocf_a.get(yr)
+            capex = capex_a.get(yr) or 0.0
             fcf = (ocf - abs(capex)) if ocf is not None else None
 
             roe = (ni / eq * 100.0) if (ni is not None and eq and eq > 0) else None
@@ -200,6 +247,53 @@ def fetch_sec_edgar_fundamentals(tk, cur_px, mcap):
             psr = (mcap / rev) if (mcap > 0 and rev and rev > 0) else None
 
             ann_rows.append({
+                "year": yr, "label": str(yr),
+                "rev": round(rev, 2) if rev is not None else None,
+                "eps": round(eps, 2) if eps is not None else None,
+                "roe": round(roe, 1) if roe is not None else None,
+                "roic": round(roe * 0.8, 1) if roe is not None else None,
+                "fcf": round(fcf, 2) if fcf is not None else None,
+                "per": round(per, 1) if per is not None else None,
+                "pbr": round(pbr, 2) if pbr is not None else None,
+                "psr": round(psr, 2) if psr is not None else None,
+                "debtRatio": round(debt_ratio, 1) if debt_ratio is not None else None,
+                "currentRatio": None,
+                "opMargin": round(op_margin, 1) if op_margin is not None else None,
+                "rps": None, "grossMargin": None, "sga": None,
+                "tbv": round(eq, 2) if eq is not None else None
+            })
+
+        rev_q = get_quarterly_series(["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"], False)
+        op_q = get_quarterly_series(["OperatingIncomeLoss"], False)
+        ni_q = get_quarterly_series(["NetIncomeLoss"], False)
+        eps_q = get_quarterly_series(["EarningsPerShareDiluted", "EarningsPerShareBasic"], False)
+        eq_q = get_quarterly_series(["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], True)
+        liab_q = get_quarterly_series(["Liabilities"], True)
+        ocf_q = get_quarterly_series(["NetCashProvidedByUsedInOperatingActivities"], False)
+        capex_q = get_quarterly_series(["PaymentsToAcquirePropertyPlantAndEquipment"], False)
+
+        yq_keys = sorted(set(rev_q.keys()) | set(ni_q.keys()))[-20:]
+        qtr_rows = []
+        for (yr, q) in yq_keys:
+            lbl = f"{str(yr)[2:]}.{q}Q"
+            rev = rev_q.get((yr, q))
+            op_inc = op_q.get((yr, q))
+            ni = ni_q.get((yr, q))
+            eps = eps_q.get((yr, q))
+            eq = eq_q.get((yr, q))
+            liab = liab_q.get((yr, q))
+            ocf = ocf_q.get((yr, q))
+            capex = capex_q.get((yr, q)) or 0.0
+            fcf = (ocf - abs(capex)) if ocf is not None else None
+
+            roe = ((ni * 4.0) / eq * 100.0) if (ni is not None and eq and eq > 0) else None
+            op_margin = (op_inc / rev * 100.0) if (op_inc is not None and rev and rev > 0) else None
+            debt_ratio = (liab / eq * 100.0) if (liab is not None and eq and eq > 0) else None
+            per = (cur_px / (eps * 4.0)) if (cur_px > 0 and eps and eps > 0) else None
+            pbr = (mcap / eq) if (mcap > 0 and eq and eq > 0) else None
+            psr = (mcap / (rev * 4.0)) if (mcap > 0 and rev and rev > 0) else None
+
+            qtr_rows.append({
                 "year": yr, "label": lbl,
                 "rev": round(rev, 2) if rev is not None else None,
                 "eps": round(eps, 2) if eps is not None else None,
@@ -215,7 +309,8 @@ def fetch_sec_edgar_fundamentals(tk, cur_px, mcap):
                 "rps": None, "grossMargin": None, "sga": None,
                 "tbv": round(eq, 2) if eq is not None else None
             })
-        return {"history": ann_rows}
+
+        return {"history": ann_rows, "quarterlyHistory": qtr_rows}
     except Exception:
         return {}
 
@@ -258,6 +353,29 @@ def fetch_naver_kr_fundamentals(tk, cur_px):
                 "high": safe_float(cons.get("priceTargetHigh")),
                 "count": int(safe_float(cons.get("recommCount")) or 0)
             }
+
+        trends = integ.get("dealTrendInfos") or []
+        inv_list = []
+        for tr in trends[:30]:
+            if not isinstance(tr, dict):
+                continue
+            raw_d = str(tr.get("bizdate") or "").strip()
+            dt_fmt = f"{raw_d[:4]}-{raw_d[4:6]}-{raw_d[6:8]}" if len(raw_d) == 8 else raw_d[:10]
+            frgn = safe_float(tr.get("foreignerPureBuyQuant"))
+            inst = safe_float(tr.get("organPureBuyQuant"))
+            indiv = safe_float(tr.get("individualPureBuyQuant"))
+            if indiv is None and frgn is not None and inst is not None:
+                indiv = -(frgn + inst)
+            if dt_fmt and (frgn is not None or inst is not None):
+                inv_list.append({
+                    "date": dt_fmt,
+                    "foreign": int(round(frgn or 0)),
+                    "inst": int(round(inst or 0)),
+                    "retail": int(round(indiv or 0))
+                })
+        if inv_list:
+            inv_list.sort(key=lambda x: x["date"])
+            out["investorTrends"] = inv_list
     except Exception:
         pass
 
@@ -607,6 +725,8 @@ def should_refresh_fundamentals(old_fund):
         return True
     if not old_fund.get("history"):
         return True
+    if len(old_fund.get("quarterlyHistory") or []) < 12:
+        return True
     if (old_fund.get("per") or 0) <= 0 and (old_fund.get("roe") or 0) == 0 and (old_fund.get("marcap") or 0) <= 0:
         return True
     try:
@@ -760,6 +880,15 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
         t_mean = safe_float(info.get("targetMeanPrice"))
         if not target_obj and t_mean is not None and t_mean > 0:
             t_low = safe_float(info.get("targetLowPrice"))
+            t_high = safe_float(info.get("targetHighPrice"))
+            t_cnt = safe_float(info.get("numberOfAnalystOpinions"))
+            target_obj = {
+                "low": round(t_low, 2) if (t_low is not None and t_low > 0) else None,
+                "mean": round(t_mean, 2),
+                "high": round(t_high, 2) if (t_high is not None and t_high > 0) else None,
+                "count": int(t_cnt) if t_cnt else 0
+            }
+
         ann_rows, ann_bb = [], []
         try:
             ann_rows, ann_bb = extract_statement_series(
@@ -787,11 +916,18 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
         merged_ann = merge_statement_history(fund.get("history"), naver_data.get("history") or ann_rows, 5)
         merged_qtr = merge_statement_history(fund.get("quarterlyHistory"), naver_data.get("quarterlyHistory") or qtr_rows, 20)
 
-        # 3) US Stocks Fallback: SEC EDGAR XBRL if Yahoo Finance returned empty statements
-        if not is_kr and not merged_ann:
+        # 3) US Stocks Fallback: SEC EDGAR XBRL if Yahoo Finance returned empty or short (<12Q) statements
+        if not is_kr and (not merged_ann or len(merged_qtr) < 12):
             sec_data = fetch_sec_edgar_fundamentals(tk, cur_px, mcap)
             if sec_data.get("history"):
                 merged_ann = merge_statement_history(merged_ann, sec_data["history"], 5)
+            if sec_data.get("quarterlyHistory"):
+                merged_qtr = merge_statement_history(merged_qtr, sec_data["quarterlyHistory"], 20)
+
+        inv_by_dt = {x["date"]: x for x in (fund.get("investorTrends") or []) if isinstance(x, dict) and x.get("date")}
+        for x in (naver_data.get("investorTrends") or []):
+            inv_by_dt[x["date"]] = x
+        merged_inv = [inv_by_dt[d] for d in sorted(inv_by_dt.keys())][-60:]
 
         latest_stmt = merged_ann[-1] if merged_ann else (merged_qtr[-1] if merged_qtr else {})
         if (per is None or per <= 0) and latest_stmt.get("per") and latest_stmt["per"] > 0:
@@ -875,6 +1011,7 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
             "target": target_obj,
             "history": merged_ann,
             "quarterlyHistory": merged_qtr,
+            "investorTrends": merged_inv,
             "buybacks": dedup_bb[:20],
             "news": stock_news,
             "fund_updated_at": datetime.now().strftime("%Y-%m-%d") if got_real_data else fund.get("fund_updated_at", "")

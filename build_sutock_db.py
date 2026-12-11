@@ -1,876 +1,680 @@
 import os
-import math
+import re
 import json
 import gzip
+import time
+import math
+import datetime
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from urllib.request import urlopen, Request
-from urllib.parse import urlencode
 
+import requests
+import numpy as np
 import pandas as pd
 import yfinance as yf
 
 try:
     import FinanceDataReader as fdr
-except ImportError:
+except Exception:
     fdr = None
 
 DB_PATH = "sutock_db.json.gz"
 INDEX_PATH = "sutock_index.json.gz"
-EXCEL_PATH = "sutock_summary.xlsx"
+XLSX_PATH = "sutock_summary.xlsx"
+CACHE_META_PATH = ".sutock_fin_cache.json"
 
 OPENDART_API_KEY = os.environ.get("OPENDART_API_KEY", "").strip()
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
-US_KO_NAMES = {
-    "AAPL": "애플", "MSFT": "마이크로소프트", "NVDA": "엔비디아", "AMZN": "아마존",
-    "GOOGL": "알파벳 A", "GOOG": "알파벳 C", "META": "메타 플랫폼스", "TSLA": "테슬라",
-    "AVGO": "브로드컴", "BRK-B": "버크셔 해서웨이", "LLY": "일라이 릴리", "WMT": "월마트",
-    "JPM": "JP모건 체이스", "V": "비자", "UNH": "유나이티드헬스", "XOM": "엑슨모빌",
-    "ORCL": "오라클", "MA": "마스터카드", "HD": "홈디포", "PG": "프록터 앤 갬블",
-    "COST": "코스트코", "JNJ": "존슨앤드존슨", "NFLX": "넷플릭스", "BAC": "뱅크오브아메리카",
-    "ABBV": "애브비", "CRM": "세일즈포스", "CVX": "셰브론", "KO": "코카콜라",
-    "AMD": "AMD", "PEP": "펩시코", "TMO": "써모피셔 사이언티픽", "LIN": "린데",
-    "ADBE": "어도비", "WFC": "웰스파고", "CSCO": "시스코 시스템즈", "ACN": "액센츄어",
-    "MCD": "맥도날드", "ABT": "애보트", "DHR": "다나허", "QCOM": "퀄컴",
-    "INTU": "인튜이트", "TXN": "텍사스 인스트루먼트", "PM": "필립모리스",
-    "AMAT": "어플라이드 머티어리얼즈", "ISRG": "인튜이티브 서지컬", "GE": "GE 에어로스페이스",
-    "IBM": "IBM", "CAT": "캐터필러", "NOW": "서비스나우", "GS": "골드만삭스",
-    "UBER": "우버", "SPGI": "S&P 글로벌", "MS": "모건스탠리", "RTX": "RTX",
-    "HON": "허니웰", "LOW": "로우스", "UNP": "유니온 퍼시픽", "BLK": "블랙록",
-    "NEE": "넥스트에라 에너지", "BKNG": "부킹 홀딩스", "SYK": "스트라이커",
-    "LMT": "록히드 마틴", "ETN": "이튼", "AXP": "아메리칸 익스프레스", "C": "씨티그룹",
-    "PFE": "화이자", "SCHW": "찰스 슈왑", "BA": "보잉", "MU": "마이크론 테크놀로지",
-    "PANW": "팔로알토 네트웍스", "ADI": "아나로그 디바이스", "LRCX": "램리서치",
-    "KLAC": "KLA", "ANET": "아리스타 네트웍스", "PLTR": "팔란티어",
-    "CRWD": "크라우드스트라이크", "APP": "앱러빈", "MELI": "메르카도리브레",
-    "ARM": "ARM 홀딩스", "SMCI": "슈퍼마이크로컴퓨터", "ASML": "ASML", "TSM": "TSMC",
-    "INTC": "인텔", "PYPL": "페이팔", "SBUX": "스타벅스", "NKE": "나이키",
-    "DIS": "월트 디즈니", "COIN": "코인베이스", "SNOW": "스노우플레이크",
-    "SHOP": "쇼피파이", "SPOT": "스포티파이", "SQ": "블록", "SOFI": "소파이",
-    "RIVN": "리비안", "IONQ": "아이온큐", "RKLB": "로켓랩", "ASTS": "AST 스페이스모바일"
-}
-
-KR_CORE_NAMES = {
-    "005930.KS": "삼성전자", "000660.KS": "SK하이닉스", "373220.KS": "LG에너지솔루션",
-    "207940.KS": "삼성바이오로직스", "005380.KS": "현대차", "000270.KS": "기아",
-    "068270.KS": "셀트리온", "035420.KS": "NAVER", "035720.KS": "카카오",
-    "105560.KS": "KB금융", "055550.KS": "신한지주", "012330.KS": "현대모비스",
-    "028260.KS": "삼성물산", "066570.KS": "LG전자", "051910.KS": "LG화학",
-    "006400.KS": "삼성SDI", "096770.KS": "SK이노베이션", "034020.KS": "두산에너빌리티",
-    "012450.KS": "한화에어로스페이스", "042660.KS": "한화오션", "329180.KS": "HD현대중공업",
-    "247540.KQ": "에코프로비엠", "086520.KQ": "에코프로", "196170.KQ": "알테오젠",
-    "028300.KQ": "HLB"
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 }
 
 
-def safe_float(val):
-    """Safely convert scalar or single-element Series/array to finite float or None."""
-    if val is None or isinstance(val, (bool, list, dict)):
-        return None
-    if isinstance(val, pd.Series):
-        if val.empty:
-            return None
-        val = val.iloc[0]
+def safe_float(val, default=None):
     try:
+        if val is None:
+            return default
+        if isinstance(val, (list, tuple, pd.Series, np.ndarray)):
+            if len(val) == 0:
+                return default
+            val = val.iloc[-1] if isinstance(val, pd.Series) else val[-1]
         f = float(val)
         if math.isnan(f) or math.isinf(f):
-            return None
+            return default
         return f
     except Exception:
-        return None
+        return default
 
 
 def sanitize_for_json(obj):
-    """Recursively replace NaN/Inf floats with None so json.dump(allow_nan=False) never fails."""
-    if isinstance(obj, float):
-        return None if (math.isnan(obj) or math.isinf(obj)) else obj
     if isinstance(obj, dict):
         return {str(k): sanitize_for_json(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
         return [sanitize_for_json(v) for v in obj]
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating, float)):
+        f = float(obj)
+        return None if (math.isnan(f) or math.isinf(f)) else round(f, 4)
+    if isinstance(obj, (pd.Timestamp, datetime.date, datetime.datetime)):
+        return str(obj)[:10]
     return obj
 
 
 def load_existing_db():
-    if os.path.exists(DB_PATH):
-        try:
-            with gzip.open(DB_PATH, "rt", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception as e:
-            print("기존 DB 로드 경고:", e)
-    return {"updated_at": "", "macro": {}, "releases": [], "stocks": {}}
+    if not os.path.exists(DB_PATH):
+        return {}
+    try:
+        with gzip.open(DB_PATH, "rt", encoding="utf-8") as f:
+            data = json.load(f)
+        stocks = data.get("stocks", [])
+        if isinstance(stocks, list):
+            return {s["ticker"]: s for s in stocks if isinstance(s, dict) and s.get("ticker")}
+        if isinstance(stocks, dict):
+            return stocks
+    except Exception as e:
+        print(f"[WARN] 기존 DB 로드 실패: {e}")
+    return {}
 
 
-def get_val(df, candidates):
-    if df is None or df.empty:
-        return None
-    idx_map = {str(k).strip().lower(): k for k in df.index}
-    for cand in candidates:
-        key = idx_map.get(cand.strip().lower())
-        if key is not None:
-            f = safe_float(df.loc[key])
-            if f is not None:
-                return f
-    return None
+def get_universe(existing_map):
+    universe = {}
+    for tk, item in existing_map.items():
+        universe[tk] = {
+            "ticker": tk,
+            "name": item.get("name", tk),
+            "market": item.get("market", "KR" if tk.endswith((".KS", ".KQ")) else "US"),
+        }
 
+    # 대표 기본 종목 (FDR 실패 시에도 항상 보장)
+    defaults = [
+        ("005930.KS", "삼성전자", "KR"),
+        ("000660.KS", "SK하이닉스", "KR"),
+        ("373220.KS", "LG에너지솔루션", "KR"),
+        ("207940.KS", "삼성바이오로직스", "KR"),
+        ("005380.KS", "현대차", "KR"),
+        ("000270.KS", "기아", "KR"),
+        ("068270.KS", "셀트리온", "KR"),
+        ("035420.KS", "NAVER", "KR"),
+        ("035720.KS", "카카오", "KR"),
+        ("105560.KS", "KB금융", "KR"),
+        ("055550.KS", "신한지주", "KR"),
+        ("012450.KS", "한화에어로스페이스", "KR"),
+        ("042660.KS", "한화오션", "KR"),
+        ("247540.KQ", "에코프로비엠", "KR"),
+        ("196170.KQ", "알테오젠", "KR"),
+        ("NVDA", "엔비디아", "US"),
+        ("AAPL", "애플", "US"),
+        ("MSFT", "마이크로소프트", "US"),
+        ("GOOGL", "알파벳 A", "US"),
+        ("AMZN", "아마존", "US"),
+        ("META", "메타 플랫폼스", "US"),
+        ("TSLA", "테슬라", "US"),
+        ("AVGO", "브로드컴", "US"),
+        ("MU", "마이크론 테크놀로지", "US"),
+        ("AMD", "AMD", "US"),
+        ("TSM", "TSMC", "US"),
+        ("NFLX", "넷플릭스", "US"),
+        ("PLTR", "팔란티어", "US"),
+    ]
+    for tk, nm, mk in defaults:
+        if tk not in universe:
+            universe[tk] = {"ticker": tk, "name": nm, "market": mk}
 
-def extract_statement_series(inc_df, bal_df, cf_df, merged_candles, is_quarterly=False):
-    if inc_df is None or inc_df.empty:
-        return [], []
-    cols = sorted([c for c in inc_df.columns if hasattr(c, "year")], key=lambda x: x)
-    limit = 20 if is_quarterly else 5
-    cols = cols[-limit:]
-
-    price_by_period = {}
-    for c in merged_candles:
-        d_str = str(c[0])
-        p_val = safe_float(c[4]) or 0.0
-        if is_quarterly:
-            yr = int(d_str[:4])
-            mo = int(d_str[5:7])
-            q = (mo - 1) // 3 + 1
-            price_by_period[f"{str(yr)[2:]}.{q}Q"] = p_val
-        else:
-            price_by_period[d_str[:4]] = p_val
-
-    rows = []
-    buybacks = []
-    for col in cols:
-        yr = int(col.year)
-        q = (int(col.month) - 1) // 3 + 1
-        lbl = f"{str(yr)[2:]}.{q}Q" if is_quarterly else str(yr)
-
-        sub_inc = inc_df[[col]]
-        sub_bal = bal_df[[col]] if (bal_df is not None and col in bal_df.columns) else pd.DataFrame()
-        sub_cf = cf_df[[col]] if (cf_df is not None and col in cf_df.columns) else pd.DataFrame()
-
-        rev = get_val(sub_inc, ["Total Revenue", "Operating Revenue", "Revenue"])
-        gross_prof = get_val(sub_inc, ["Gross Profit"])
-        op_inc = get_val(sub_inc, ["Operating Income", "EBIT"])
-        ebit = get_val(sub_inc, ["EBIT", "Operating Income"])
-        net_inc = get_val(sub_inc, ["Net Income", "Net Income Common Stockholders"])
-        eps = get_val(sub_inc, ["Diluted EPS", "Basic EPS"])
-        sga = get_val(sub_inc, ["Selling General And Administration", "Selling General And Administrative"])
-        shares = (
-            get_val(sub_inc, ["Diluted Average Shares", "Basic Average Shares"])
-            or get_val(sub_bal, ["Ordinary Shares Number", "Share Issued"])
-            or 0.0
-        )
-
-        equity = get_val(sub_bal, ["Stockholders Equity", "Total Equity Gross Minority Interest", "Common Stock Equity"])
-        total_debt = get_val(sub_bal, ["Total Debt", "Long Term Debt"]) or 0.0
-        total_liab = get_val(sub_bal, ["Total Liabilities Net Minority Interest", "Total Liabilities"])
-        cash = get_val(sub_bal, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"]) or 0.0
-        curr_assets = get_val(sub_bal, ["Current Assets"])
-        curr_liab = get_val(sub_bal, ["Current Liabilities"])
-        goodwill = get_val(sub_bal, ["Goodwill And Other Intangible Assets", "Goodwill"]) or 0.0
-        tbv = (equity - goodwill) if equity is not None else None
-
-        fcf = get_val(sub_cf, ["Free Cash Flow"])
-        if fcf is None:
-            ocf = get_val(sub_cf, ["Operating Cash Flow"])
-            capex = get_val(sub_cf, ["Capital Expenditure"])
-            if ocf is not None and capex is not None:
-                fcf = ocf - abs(capex)
-
-        repurchase = get_val(sub_cf, ["Repurchase Of Capital Stock", "RepurchaseOfCapitalStock", "Common Stock Repurchased"])
-        issuance = get_val(sub_cf, ["Issuance Of Capital Stock", "IssuanceOfCapitalStock", "Common Stock Issued"])
-
-        ann_mult = 4.0 if is_quarterly else 1.0
-        roe = ((net_inc * ann_mult) / equity * 100.0) if (net_inc is not None and equity and equity > 0) else None
-        invested_cap = (equity or 0.0) + total_debt - cash
-        nopat = (ebit * 0.78) if ebit is not None else None
-        roic = ((nopat * ann_mult) / invested_cap * 100.0) if (nopat is not None and invested_cap > 0) else None
-
-        liab_base = total_liab if total_liab is not None else total_debt
-        debt_ratio = (liab_base / equity * 100.0) if (liab_base is not None and equity and equity > 0) else None
-        current_ratio = (curr_assets / curr_liab * 100.0) if (curr_assets is not None and curr_liab and curr_liab > 0) else None
-        op_margin = (op_inc / rev * 100.0) if (op_inc is not None and rev and rev > 0) else None
-        gross_margin = (gross_prof / rev * 100.0) if (gross_prof is not None and rev and rev > 0) else None
-        rps = (rev / shares) if (rev is not None and shares > 0) else None
-
-        p_ref = price_by_period.get(lbl) or (safe_float(merged_candles[-1][4]) if merged_candles else 0.0) or 0.0
-        per = (p_ref / (eps * ann_mult)) if (p_ref > 0 and eps and eps > 0) else None
-        bvps = (equity / shares) if (equity is not None and shares > 0) else None
-        pbr = (p_ref / bvps) if (p_ref > 0 and bvps and bvps > 0) else None
-        psr = (p_ref / (rps * ann_mult)) if (p_ref > 0 and rps and rps > 0) else None
-
-        rows.append({
-            "year": yr,
-            "label": lbl,
-            "rev": round(rev, 2) if rev is not None else None,
-            "eps": round(eps, 2) if eps is not None else None,
-            "roe": round(roe, 1) if roe is not None else None,
-            "roic": round(roic, 1) if roic is not None else None,
-            "fcf": round(fcf, 2) if fcf is not None else None,
-            "per": round(per, 1) if per is not None else None,
-            "pbr": round(pbr, 2) if pbr is not None else None,
-            "psr": round(psr, 2) if psr is not None else None,
-            "debtRatio": round(debt_ratio, 1) if debt_ratio is not None else None,
-            "currentRatio": round(current_ratio, 1) if current_ratio is not None else None,
-            "opMargin": round(op_margin, 1) if op_margin is not None else None,
-            "rps": round(rps, 2) if rps is not None else None,
-            "grossMargin": round(gross_margin, 1) if gross_margin is not None else None,
-            "sga": round(sga, 2) if sga is not None else None,
-            "tbv": round(tbv, 2) if tbv is not None else None
-        })
-
-        dt_lbl = col.strftime("%Y-%m-%d")
-        if repurchase is not None and abs(repurchase) > 0:
-            buybacks.append({
-                "who": "기업 자사주 매입·소각 (현금흐름표)",
-                "when": dt_lbl,
-                "amount": round(abs(repurchase), 2),
-                "side": "BUY",
-                "kind": "자사주 매입"
-            })
-        if issuance is not None and abs(issuance) > 0:
-            buybacks.append({
-                "who": "자사주 처분·유상증자 (현금흐름표)",
-                "when": dt_lbl,
-                "amount": round(abs(issuance), 2),
-                "side": "SELL",
-                "kind": "자사주 매도"
-            })
-
-    return rows, buybacks
-
-
-def merge_statement_history(old_rows, new_rows, max_keep):
-    by_lbl = {}
-    for r in (old_rows or []):
-        if r and r.get("label"):
-            by_lbl[r["label"]] = r
-    for r in (new_rows or []):
-        if r and r.get("label"):
-            by_lbl[r["label"]] = r
-    return sorted(by_lbl.values(), key=lambda x: x.get("label", ""))[-max_keep:]
-
-
-def collect_target_tickers(existing_stocks=None):
-    targets = []
-    seen = set()
-
-    # 1. US S&P 500 + Core Tech/Growth Tickers
     if fdr is not None:
+        try:
+            krx = fdr.StockListing("KRX")
+            if krx is not None and not krx.empty:
+                if "Marcap" in krx.columns:
+                    krx = krx.sort_values("Marcap", ascending=False).head(450)
+                for _, row in krx.iterrows():
+                    code = str(row.get("Code", "")).strip()
+                    name = str(row.get("Name", code)).strip()
+                    mkt_raw = str(row.get("Market", "KOSPI")).upper()
+                    if not code or len(code) != 6 or not code.isdigit():
+                        continue
+                    suffix = ".KQ" if "KOSDAQ" in mkt_raw else ".KS"
+                    tk = f"{code}{suffix}"
+                    universe[tk] = {"ticker": tk, "name": name, "market": "KR"}
+        except Exception as e:
+            print(f"[WARN] KRX 목록 조회 생략: {e}")
+
         try:
             sp500 = fdr.StockListing("S&P500")
-            for _, row in sp500.iterrows():
-                sym = str(row.get("Symbol") or row.get("Ticker") or "").strip().replace(".", "-")
-                if not sym or sym in seen:
-                    continue
-                seen.add(sym)
-                raw_nm = str(row.get("Name") or sym).strip()
-                ko_nm = US_KO_NAMES.get(sym, raw_nm)
-                targets.append((sym, ko_nm, "US", 0))
+            if sp500 is not None and not sp500.empty:
+                for _, row in sp500.head(480).iterrows():
+                    sym = str(row.get("Symbol", "")).strip().replace(".", "-")
+                    nm = str(row.get("Name", sym)).strip()
+                    if sym:
+                        universe.setdefault(sym, {"ticker": sym, "name": nm, "market": "US"})
         except Exception as e:
-            print("S&P500 목록 조회 경고:", e)
-    else:
-        print("안내: FinanceDataReader 미설치 환경 — 내장 및 기존 DB 종목 목록으로 진행합니다.")
+            print(f"[WARN] S&P500 목록 조회 생략: {e}")
 
-    for sym, ko_nm in US_KO_NAMES.items():
-        if sym not in seen:
-            seen.add(sym)
-            targets.append((sym, ko_nm, "US", 0))
-
-    # 2. Korea KOSPI Top 120 + KOSDAQ Top 50 by Market Cap
-    if fdr is not None:
-        for mkt_code, suffix, top_n in [("KOSPI", ".KS", 120), ("KOSDAQ", ".KQ", 50)]:
-            try:
-                kr_df = fdr.StockListing(mkt_code)
-                if "Marcap" in kr_df.columns:
-                    kr_df = kr_df.sort_values(by="Marcap", ascending=False)
-                for _, row in kr_df.head(top_n).iterrows():
-                    code = str(row.get("Code") or row.get("Symbol") or "").strip()
-                    if not code or len(code) != 6:
-                        continue
-                    tk = f"{code}{suffix}"
-                    if tk in seen:
-                        continue
-                    seen.add(tk)
-                    nm = str(row.get("Name") or tk).strip()
-                    mc = safe_float(row.get("Marcap")) or 0.0
-                    targets.append((tk, nm, "KR", mc))
-            except Exception as e:
-                print(f"{mkt_code} 목록 조회 경고:", e)
-
-    for tk, nm in KR_CORE_NAMES.items():
-        if tk not in seen:
-            seen.add(tk)
-            targets.append((tk, nm, "KR", 0))
-
-    # 3. Preserve any existing tickers already stored in DB
-    if isinstance(existing_stocks, dict):
-        for tk, item in existing_stocks.items():
-            if tk not in seen:
-                seen.add(tk)
-                mkt = item.get("market") or ("KR" if (tk.endswith(".KS") or tk.endswith(".KQ")) else "US")
-                targets.append((tk, item.get("name", tk), mkt, 0))
-
-    return targets
-
-
-def _unwrap_ohlcv_df(df, tk=None):
-    if df is None or df.empty:
-        return pd.DataFrame()
-    sub = df
-    if isinstance(sub.columns, pd.MultiIndex):
-        lvl0 = set(sub.columns.get_level_values(0))
-        if tk and tk in lvl0:
-            sub = sub[tk]
-        else:
-            sub = sub.droplevel(0, axis=1)
-    if isinstance(sub.columns, pd.MultiIndex):
-        sub = sub.droplevel(0, axis=1)
-    sub = sub.loc[:, ~sub.columns.duplicated()]
-    if "Close" not in sub.columns:
-        return pd.DataFrame()
-    return sub.dropna(subset=["Close"])
-
-
-def batch_download_candles(ticker_tuples, start_date_str, chunk_size=80):
-    downloaded = {}
-    tks = [t[0] for t in ticker_tuples]
-    label = f"{start_date_str}~"
-    for i in range(0, len(tks), chunk_size):
-        chunk = tks[i:i + chunk_size]
-        try:
-            df = yf.download(
-                chunk,
-                start=start_date_str,
-                group_by="ticker",
-                auto_adjust=True,
-                threads=True,
-                progress=False
-            )
-            if df is None or df.empty:
-                continue
-            if len(chunk) == 1:
-                sub = _unwrap_ohlcv_df(df, chunk[0])
-                if not sub.empty:
-                    downloaded[chunk[0]] = sub
-            else:
-                top_cols = set(df.columns.get_level_values(0)) if isinstance(df.columns, pd.MultiIndex) else set()
-                for tk in chunk:
-                    if tk in top_cols:
-                        sub = _unwrap_ohlcv_df(df, tk)
-                        if not sub.empty:
-                            downloaded[tk] = sub
-        except Exception as e:
-            print(f"{label} 배치 경고 ({i}):", e)
-    return downloaded
-
-
-def should_refresh_fundamentals(old_fund):
-    if not old_fund or not old_fund.get("fund_updated_at"):
-        return True
-    try:
-        last_dt = datetime.strptime(old_fund["fund_updated_at"], "%Y-%m-%d")
-        return (datetime.now() - last_dt).days >= 7
-    except Exception:
-        return True
-
-
-def fetch_opendart_treasury_map():
-    if not OPENDART_API_KEY:
-        return {}
-    result = {}
-    corp_to_stock = {}
-    bgn_de = (datetime.now() - timedelta(days=365)).strftime("%Y%m%d")
-    end_de = datetime.now().strftime("%Y%m%d")
-    try:
-        for page_no in range(1, 6):
-            q = urlencode({
-                "crtfc_key": OPENDART_API_KEY,
-                "bgn_de": bgn_de,
-                "end_de": end_de,
-                "pblntf_ty": "B",
-                "page_no": page_no,
-                "page_count": 100
-            })
-            url = f"https://opendart.fss.or.kr/api/list.json?{q}"
-            req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urlopen(req, timeout=10) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
-            rows = payload.get("list", []) or []
-            if not rows:
-                break
-            for row in rows:
-                rpt = str(row.get("report_nm") or "")
-                sc = str(row.get("stock_code") or "").strip()
-                cc = str(row.get("corp_code") or "").strip()
-                if not sc or len(sc) != 6:
-                    continue
-                is_buy = "자기주식취득" in rpt
-                is_sell = "자기주식처분" in rpt
-                if not (is_buy or is_sell):
-                    continue
-                if cc:
-                    corp_to_stock[cc] = (sc, str(row.get("corp_name") or sc))
-                dt_raw = str(row.get("rcept_dt") or "")
-                when_str = f"{dt_raw[:4]}-{dt_raw[4:6]}-{dt_raw[6:8]}" if len(dt_raw) == 8 else dt_raw
-                entry = {
-                    "who": f"{row.get('corp_name', sc)} ({rpt[:24]})",
-                    "when": when_str,
-                    "amount": None,
-                    "side": "BUY" if is_buy else "SELL",
-                    "kind": "자사주 매입" if is_buy else "자사주 매도"
-                }
-                for suffix in (".KS", ".KQ"):
-                    result.setdefault(f"{sc}{suffix}", []).append(entry)
-            if len(rows) < 100:
-                break
-
-        for cc, (sc, cname) in list(corp_to_stock.items())[:35]:
-            detailed = []
-            for ep, side, kind_lbl, amt_key in [
-                ("tsstkAqDecsn.json", "BUY", "자사주 매입", "aqpln_prc"),
-                ("tsstkDpDecsn.json", "SELL", "자사주 매도", "dppln_prc")
-            ]:
-                try:
-                    dq = urlencode({"crtfc_key": OPENDART_API_KEY, "corp_code": cc, "bgn_de": bgn_de, "end_de": end_de})
-                    with urlopen(Request(f"https://opendart.fss.or.kr/api/{ep}?{dq}", headers={"User-Agent": "Mozilla/5.0"}), timeout=6) as dresp:
-                        dp = json.loads(dresp.read().decode("utf-8"))
-                    for drow in dp.get("list", []) or []:
-                        raw_amt = str(drow.get(amt_key) or "").replace(",", "").strip()
-                        amt_num = safe_float(raw_amt)
-                        when_dt = str(drow.get("aq_dd") or drow.get("dp_dd") or drow.get("rcept_dt") or "")[:10]
-                        detailed.append({
-                            "who": f"{cname} ({kind_lbl} 결정)",
-                            "when": when_dt,
-                            "amount": amt_num,
-                            "side": side,
-                            "kind": kind_lbl
-                        })
-                except Exception:
-                    continue
-            if detailed:
-                for suffix in (".KS", ".KQ"):
-                    result[f"{sc}{suffix}"] = detailed
-    except Exception as e:
-        print("OpenDART 자사주 공시 조회 경고:", e)
-    return result
-
-
-def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dart_map):
-    fund = dict(old_fund or {})
-    try:
-        tkr = yf.Ticker(tk)
-        info = tkr.info or {}
-
-        per = safe_float(info.get("trailingPE"))
-        fper = safe_float(info.get("forwardPE"))
-        pbr = safe_float(info.get("priceToBook"))
-        psr = safe_float(info.get("priceToSalesTrailing12Months"))
-        roe_raw = safe_float(info.get("returnOnEquity"))
-        roe = round(roe_raw * 100.0, 1) if roe_raw is not None else (fund.get("roe") or 0)
-
-        div_rate = safe_float(info.get("dividendRate")) or safe_float(info.get("trailingAnnualDividendRate"))
-        cur_px = (
-            safe_float(info.get("currentPrice"))
-            or safe_float(info.get("regularMarketPrice"))
-            or (safe_float(merged_candles[-1][4]) if merged_candles else 0.0)
-            or 0.0
-        )
-        trail_div_y = safe_float(info.get("trailingAnnualDividendYield"))
-        div_raw = safe_float(info.get("dividendYield"))
-        if div_rate is not None and div_rate > 0 and cur_px > 0:
-            div_yield = round((div_rate / cur_px) * 100.0, 2)
-        elif trail_div_y is not None and trail_div_y >= 0:
-            div_yield = round(trail_div_y * 100.0, 2)
-        elif div_raw is not None and div_raw >= 0:
-            div_yield = round(div_raw, 2)
-        else:
-            div_yield = fund.get("divYield") or 0
-
-        mcap = safe_float(info.get("marketCap")) or safe_float(marcap_krx) or safe_float(fund.get("marcap")) or 0.0
-
-        t_low = safe_float(info.get("targetLowPrice"))
-        t_mean = safe_float(info.get("targetMeanPrice"))
-        t_high = safe_float(info.get("targetHighPrice"))
-        t_cnt = safe_float(info.get("numberOfAnalystOpinions"))
-        target_obj = fund.get("target") or {}
-        if t_mean is not None and t_mean > 0:
-            target_obj = {
-                "low": round(t_low, 2) if (t_low is not None and t_low > 0) else None,
-                "mean": round(t_mean, 2),
-                "high": round(t_high, 2) if (t_high is not None and t_high > 0) else None,
-                "count": int(t_cnt) if t_cnt is not None else 0
-            }
-
-        ann_rows, ann_bb = extract_statement_series(
-            getattr(tkr, "financials", None),
-            getattr(tkr, "balance_sheet", None),
-            getattr(tkr, "cashflow", None),
-            merged_candles,
-            is_quarterly=False
-        )
-        qtr_rows, qtr_bb = extract_statement_series(
-            getattr(tkr, "quarterly_financials", None),
-            getattr(tkr, "quarterly_balance_sheet", None),
-            getattr(tkr, "quarterly_cashflow", None),
-            merged_candles,
-            is_quarterly=True
-        )
-
-        merged_ann = merge_statement_history(fund.get("history"), ann_rows, 5)
-        merged_qtr = merge_statement_history(fund.get("quarterlyHistory"), qtr_rows, 20)
-
-        latest_stmt = merged_ann[-1] if merged_ann else (merged_qtr[-1] if merged_qtr else {})
-        op_margin = latest_stmt.get("opMargin") if latest_stmt.get("opMargin") is not None else fund.get("opMargin")
-        debt_ratio = latest_stmt.get("debtRatio") if latest_stmt.get("debtRatio") is not None else fund.get("debtRatio")
-
-        insider_bb = []
-        try:
-            ins_df = getattr(tkr, "insider_transactions", None)
-            if ins_df is not None and not ins_df.empty:
-                for _, irow in ins_df.head(12).iterrows():
-                    txt = str(irow.get("Text") or irow.get("Transaction") or "")
-                    val_num = safe_float(irow.get("Value"))
-                    if val_num is None or val_num <= 0:
-                        continue
-                    is_buy = any(w in txt.lower() for w in ["purchase", "buy", "acquisition"])
-                    is_sell = any(w in txt.lower() for w in ["sale", "sell", "disposition"])
-                    if not (is_buy or is_sell):
-                        continue
-                    dt_v = irow.get("Start Date") or irow.get("Date") or ""
-                    dt_s = dt_v.strftime("%Y-%m-%d") if hasattr(dt_v, "strftime") else str(dt_v)[:10]
-                    insider_bb.append({
-                        "who": str(irow.get("Insider") or "주요 임원"),
-                        "when": dt_s,
-                        "amount": round(val_num, 2),
-                        "side": "BUY" if is_buy else "SELL",
-                        "kind": "임원 매입" if is_buy else "임원 매도"
-                    })
-        except Exception:
-            pass
-
-        dart_bb = dart_map.get(tk, [])
-        all_bb = dart_bb + ann_bb + qtr_bb + insider_bb
-        dedup_bb = []
-        seen_bb = set()
-        for b in all_bb:
-            k = (b.get("who"), b.get("when"), b.get("side"))
-            if k not in seen_bb:
-                seen_bb.add(k)
-                dedup_bb.append(b)
-        dedup_bb.sort(key=lambda x: str(x.get("when") or ""), reverse=True)
-
-        fund.update({
-            "per": round(per, 1) if (per is not None and per > 0) else (fund.get("per") or 0),
-            "forwardPe": round(fper, 1) if (fper is not None and fper > 0) else (fund.get("forwardPe") or 0),
-            "pbr": round(pbr, 2) if (pbr is not None and pbr > 0) else (fund.get("pbr") or 0),
-            "psr": round(psr, 2) if (psr is not None and psr > 0) else (fund.get("psr") or 0),
-            "roe": roe,
-            "opMargin": op_margin,
-            "debtRatio": debt_ratio,
-            "divYield": div_yield,
-            "marcap": mcap,
-            "target": target_obj,
-            "history": merged_ann,
-            "quarterlyHistory": merged_qtr,
-            "buybacks": dedup_bb[:20],
-            "fund_updated_at": datetime.now().strftime("%Y-%m-%d")
-        })
-    except Exception as e:
-        print(f"재무 수집 경고 ({tk}):", e)
-    return tk, fund
-
-
-def build_stock_summary(cs):
-    last = cs[-1]
-    prev = cs[-2] if len(cs) > 1 else last
-    p = safe_float(last[4]) or 0.0
-    pv = safe_float(prev[4]) or p
-    day_pct = ((p - pv) / pv * 100.0) if pv > 0 else 0.0
-    tv = p * (safe_float(last[5]) or 0.0)
-    s52 = cs[-252:]
-    h52 = max((safe_float(x[2]) or p) for x in s52)
-    l52 = min((safe_float(x[3]) or p) for x in s52)
-    dd52 = ((p - h52) / h52 * 100.0) if h52 > 0 else 0.0
-    b3y = cs[max(0, len(cs) - 756)]
-    b3y_p = safe_float(b3y[4]) or p
-    ret3y = ((p - b3y_p) / b3y_p * 100.0) if b3y_p > 0 else 0.0
-    return {
-        "price": p,
-        "prevClose": pv,
-        "dayPct": round(day_pct, 2),
-        "tradingValue": round(tv, 2),
-        "high52": h52,
-        "low52": l52,
-        "drawdown52": round(dd52, 2),
-        "ret3y": round(ret3y, 2),
-        "lastDate": last[0]
-    }
+    return list(universe.values())
 
 
 def fetch_macro_snapshot():
-    """Fetch all 8 global macro indices & FX with value, changePct, and asOf date."""
-    macro = {}
-    syms = {
-        "SPX": "^GSPC",
-        "NDX": "^IXIC",
+    symbols = {
+        "SP500": "^GSPC",
+        "NASDAQ": "^IXIC",
         "KOSPI": "^KS11",
         "KOSDAQ": "^KQ11",
         "VIX": "^VIX",
         "USDKRW": "KRW=X",
         "US10Y": "^TNX",
-        "WTI": "CL=F"
+        "WTI": "CL=F",
     }
-    for k, sym in syms.items():
+    macro = {}
+    for key, sym in symbols.items():
         try:
-            df = yf.download(sym, period="5d", progress=False)
-            sub = _unwrap_ohlcv_df(df, sym)
-            if not sub.empty:
-                ser = sub["Close"].dropna()
-                if not ser.empty:
-                    cur_v = safe_float(ser.iloc[-1])
-                    prev_v = safe_float(ser.iloc[-2]) if len(ser) > 1 else cur_v
-                    if cur_v is not None and cur_v > 0:
-                        chg_pct = ((cur_v - prev_v) / prev_v * 100.0) if (prev_v and prev_v > 0) else 0.0
-                        as_of = ser.index[-1].strftime("%Y-%m-%d") if hasattr(ser.index[-1], "strftime") else ""
-                        macro[k] = {
-                            "value": round(cur_v, 2),
-                            "changePct": round(chg_pct, 2),
-                            "asOf": as_of
-                        }
+            df = yf.download(sym, period="5d", interval="1d", progress=False, auto_adjust=False)
+            if df is None or df.empty:
+                continue
+            close_col = df["Close"]
+            if isinstance(close_col, pd.DataFrame):
+                close_col = close_col.iloc[:, 0]
+            closes = [safe_float(x) for x in close_col.dropna().tolist()]
+            closes = [c for c in closes if c is not None and c > 0]
+            if not closes:
+                continue
+            cur = closes[-1]
+            prev = closes[-2] if len(closes) >= 2 else cur
+            chg = ((cur - prev) / prev * 100.0) if prev > 0 else 0.0
+            macro[key] = {"value": round(cur, 4), "changePct": round(chg, 2)}
         except Exception as e:
-            print(f"매크로 지수 수집 경고 ({k}):", e)
+            print(f"[WARN] 매크로 {key} 실패: {e}")
+
+    if "USDKRW" not in macro:
+        try:
+            r = requests.get("https://open.er-api.com/v6/latest/USD", timeout=6).json()
+            krw = safe_float(r.get("rates", {}).get("KRW"))
+            if krw and krw > 900:
+                macro["USDKRW"] = {"value": round(krw, 2), "changePct": 0.0}
+        except Exception:
+            pass
     return macro
 
 
-def fetch_macro_releases_snapshot(fallback_releases):
-    """Fetch latest macro/FOMC/BOK headlines from Google News RSS."""
+def fetch_macro_news():
+    releases = []
+    rss_urls = [
+        ("https://news.google.com/rss/search?q=FOMC+OR+%EA%B8%B0%EC%A4%80%EA%B8%88%EB%A6%AC+OR+%ED%99%98%EC%9C%A8&hl=ko&gl=KR&ceid=KR:ko", "매크로·금리 속보"),
+        ("https://news.google.com/rss/search?q=Federal+Reserve+OR+CPI+OR+inflation&hl=en-US&gl=US&ceid=US:en", "글로벌 경제지표"),
+    ]
+    for url, tag in rss_urls:
+        try:
+            resp = requests.get(url, headers=HEADERS, timeout=8)
+            if resp.status_code != 200:
+                continue
+            root = ET.fromstring(resp.text)
+            for item in root.findall(".//item")[:5]:
+                title = (item.findtext("title") or "").strip()
+                link = (item.findtext("link") or "#").strip()
+                pub_raw = (item.findtext("pubDate") or "").strip()
+                dt_str = datetime.date.today().isoformat()
+                if pub_raw:
+                    try:
+                        parsed = pd.to_datetime(pub_raw)
+                        dt_str = parsed.strftime("%Y-%m-%d")
+                    except Exception:
+                        pass
+                if title:
+                    releases.append({"title": title, "pubDate": dt_str, "tag": tag, "link": link})
+        except Exception as e:
+            print(f"[WARN] 매크로 뉴스 수집 지연: {e}")
+
+    releases.sort(key=lambda x: x.get("pubDate", ""), reverse=True)
+    return releases[:8]
+
+
+def compute_rsi(closes, period=14):
+    if len(closes) <= period:
+        return 50
+    diffs = np.diff(closes)
+    gains = np.where(diffs > 0, diffs, 0.0)
+    losses = np.where(diffs < 0, -diffs, 0.0)
+    avg_gain = np.mean(gains[:period])
+    avg_loss = np.mean(losses[:period])
+    for i in range(period, len(gains)):
+        avg_gain = (avg_gain * (period - 1) + gains[i]) / period
+        avg_loss = (avg_loss * (period - 1) + losses[i]) / period
+    if avg_loss == 0:
+        return 100
+    rs = avg_gain / avg_loss
+    return int(round(100 - (100 / (1 + rs))))
+
+
+def download_candles_batch(tickers, period="5y"):
+    result = {}
+    chunk_size = 80
+    for i in range(0, len(tickers), chunk_size):
+        chunk = tickers[i : i + chunk_size]
+        try:
+            df = yf.download(
+                chunk,
+                period=period,
+                interval="1d",
+                group_by="ticker",
+                progress=False,
+                threads=True,
+                auto_adjust=True,
+            )
+            if df is None or df.empty:
+                continue
+
+            if len(chunk) == 1:
+                tk = chunk[0]
+                sub = df.dropna(subset=["Close"])
+                bars = []
+                for idx, r in sub.iterrows():
+                    c = safe_float(r.get("Close"))
+                    if not c or c <= 0:
+                        continue
+                    o = safe_float(r.get("Open"), c)
+                    h = safe_float(r.get("High"), c)
+                    l = safe_float(r.get("Low"), c)
+                    v = int(safe_float(r.get("Volume"), 0) or 0)
+                    bars.append([str(idx)[:10], round(o, 2), round(h, 2), round(l, 2), round(c, 2), v])
+                if bars:
+                    result[tk] = bars
+            else:
+                avail = set(df.columns.get_level_values(0))
+                for tk in chunk:
+                    if tk not in avail:
+                        continue
+                    sub = df[tk].dropna(subset=["Close"])
+                    bars = []
+                    for idx, r in sub.iterrows():
+                        c = safe_float(r.get("Close"))
+                        if not c or c <= 0:
+                            continue
+                        o = safe_float(r.get("Open"), c)
+                        h = safe_float(r.get("High"), c)
+                        l = safe_float(r.get("Low"), c)
+                        v = int(safe_float(r.get("Volume"), 0) or 0)
+                        bars.append([str(idx)[:10], round(o, 2), round(h, 2), round(l, 2), round(c, 2), v])
+                    if bars:
+                        result[tk] = bars
+        except Exception as e:
+            print(f"[WARN] 일봉 배치 {i} 실패: {e}")
+    return result
+
+
+def extract_financial_rows(stmt, bs, cf, is_quarterly=False, price=None, shares=None):
+    if stmt is None or stmt.empty:
+        return []
+    cols = sorted(list(stmt.columns))
+    rows = []
+    scale = 1e12  # 조 단위 통일
+
+    def pick(df, names, col):
+        if df is None or df.empty or col not in df.columns:
+            return None
+        for nm in names:
+            if nm in df.index:
+                v = safe_float(df.loc[nm, col])
+                if v is not None:
+                    return v
+        return None
+
+    for col in cols:
+        dt_str = str(col)[:10]
+        rev = pick(stmt, ["Total Revenue", "Operating Revenue"], col)
+        op_inc = pick(stmt, ["Operating Income", "EBIT"], col)
+        net_inc = pick(stmt, ["Net Income", "Net Income Common Stockholders"], col)
+        gp = pick(stmt, ["Gross Profit"], col)
+        sga = pick(stmt, ["Selling General And Administration"], col)
+        eps = pick(stmt, ["Diluted EPS", "Basic EPS"], col)
+
+        assets = pick(bs, ["Total Assets"], col)
+        liab = pick(bs, ["Total Liabilities Net Minority Interest", "Total Liab"], col)
+        equity = pick(bs, ["Stockholders Equity", "Total Stockholder Equity", "Common Stock Equity"], col)
+        cur_a = pick(bs, ["Current Assets", "Total Current Assets"], col)
+        cur_l = pick(bs, ["Current Liabilities", "Total Current Liabilities"], col)
+        cash = pick(bs, ["Cash And Cash Equivalents"], col)
+        debt = pick(bs, ["Total Debt"], col)
+        intang = pick(bs, ["Goodwill And Other Intangible Assets", "Intangible Assets"], col) or 0.0
+
+        ocf = pick(cf, ["Operating Cash Flow", "Total Cash From Operating Activities"], col)
+        capex = pick(cf, ["Capital Expenditure"], col) or 0.0
+        fcf = pick(cf, ["Free Cash Flow"], col)
+        if fcf is None and ocf is not None:
+            fcf = ocf - abs(capex)
+
+        ann_mult = 4.0 if is_quarterly else 1.0
+        opm = (op_inc / rev * 100.0) if (op_inc is not None and rev and rev > 0) else None
+        gpm = (gp / rev * 100.0) if (gp is not None and rev and rev > 0) else None
+        sga_ratio = (sga / rev * 100.0) if (sga is not None and rev and rev > 0) else None
+        debt_ratio = (liab / equity * 100.0) if (liab is not None and equity and equity > 0) else None
+        cur_ratio = (cur_a / cur_l * 100.0) if (cur_a is not None and cur_l and cur_l > 0) else None
+        roe = (net_inc * ann_mult / equity * 100.0) if (net_inc is not None and equity and equity > 0) else None
+
+        invested = None
+        if equity is not None and debt is not None:
+            invested = equity + debt - (cash or 0.0)
+        elif assets is not None and cur_l is not None:
+            invested = assets - cur_l
+        roic = (op_inc * 0.78 * ann_mult / invested * 100.0) if (op_inc is not None and invested and invested > 0) else None
+
+        rps = (rev * ann_mult / shares) if (rev is not None and shares and shares > 0) else None
+        tbv = ((equity - intang) / shares) if (equity is not None and shares and shares > 0) else None
+        per = (price / (eps * ann_mult)) if (price and eps and eps > 0) else None
+        pbr = (price / tbv) if (price and tbv and tbv > 0) else None
+        psr = (price / rps) if (price and rps and rps > 0) else None
+
+        rows.append({
+            "date": dt_str,
+            "revenue": round(rev / scale, 2) if rev is not None else None,
+            "opIncome": round(op_inc / scale, 2) if op_inc is not None else None,
+            "netIncome": round(net_inc / scale, 2) if net_inc is not None else None,
+            "eps": round(eps, 2) if eps is not None else None,
+            "per": round(per, 1) if per is not None else None,
+            "pbr": round(pbr, 2) if pbr is not None else None,
+            "psr": round(psr, 2) if psr is not None else None,
+            "debtRatio": round(debt_ratio, 1) if debt_ratio is not None else None,
+            "currentRatio": round(cur_ratio, 1) if cur_ratio is not None else None,
+            "opm": round(opm, 1) if opm is not None else None,
+            "rps": round(rps, 1) if rps is not None else None,
+            "gpm": round(gpm, 1) if gpm is not None else None,
+            "sgaRatio": round(sga_ratio, 1) if sga_ratio is not None else None,
+            "tbv": round(tbv, 1) if tbv is not None else None,
+            "roe": round(roe, 1) if roe is not None else None,
+            "roic": round(roic, 1) if roic is not None else None,
+            "fcf": round(fcf / scale, 2) if fcf is not None else None,
+        })
+    return rows
+
+
+def fetch_fundamentals_worker(item, price):
+    tk = item["ticker"]
+    out = {
+        "marketCap": None,
+        "per": None,
+        "forwardPer": None,
+        "pbr": None,
+        "psr": None,
+        "roe": None,
+        "roic": None,
+        "opm": None,
+        "debtRatio": None,
+        "dividendYield": 0.0,
+        "analyst": None,
+        "financials": {"annual": [], "quarterly": []},
+        "news": [],
+    }
     try:
-        q = urlencode({"q": "FOMC 기준금리 OR 한국은행 기준금리 OR 미국 CPI 물가", "hl": "ko", "gl": "KR", "ceid": "KR:ko"})
-        url = f"https://news.google.com/rss/search?{q}"
-        req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urlopen(req, timeout=8) as resp:
-            xml_bytes = resp.read()
-        root = ET.fromstring(xml_bytes)
-        items = []
-        for it in root.findall(".//item")[:5]:
-            title = (it.findtext("title") or "").strip()
-            pub = (it.findtext("pubDate") or "").strip()[:16]
+        t = yf.Ticker(tk)
+        info = t.info or {}
+        shares = safe_float(info.get("sharesOutstanding"))
+        mcap = safe_float(info.get("marketCap"))
+        if not mcap and shares and price:
+            mcap = shares * price
+        out["marketCap"] = mcap
+
+        per = safe_float(info.get("trailingPE"))
+        fper = safe_float(info.get("forwardPE"))
+        pbr = safe_float(info.get("priceToBook"))
+        psr = safe_float(info.get("priceToSalesTrailing12Months"))
+        roe = safe_float(info.get("returnOnEquity"))
+        opm = safe_float(info.get("operatingMargins"))
+        d2e = safe_float(info.get("debtToEquity"))
+
+        out["per"] = round(per, 1) if per and per > 0 else None
+        out["forwardPer"] = round(fper, 1) if fper and fper > 0 else None
+        out["pbr"] = round(pbr, 2) if pbr and pbr > 0 else None
+        out["psr"] = round(psr, 2) if psr and psr > 0 else None
+        out["roe"] = round(roe * 100.0, 1) if roe is not None else None
+        out["opm"] = round(opm * 100.0, 1) if opm is not None else None
+        out["debtRatio"] = round(d2e, 1) if d2e is not None else None
+
+        div_rate = safe_float(info.get("dividendRate"))
+        if div_rate and price and price > 0:
+            out["dividendYield"] = round((div_rate / price) * 100.0, 2)
+        else:
+            dy = safe_float(info.get("dividendYield"))
+            if dy and dy > 0:
+                out["dividendYield"] = round(dy if dy < 20 else dy / 100.0, 2)
+
+        t_mean = safe_float(info.get("targetMeanPrice"))
+        t_low = safe_float(info.get("targetLowPrice"))
+        t_high = safe_float(info.get("targetHighPrice"))
+        t_cnt = info.get("numberOfAnalystOpinions")
+        if t_mean and t_mean > 0:
+            out["analyst"] = {
+                "low": t_low or round(t_mean * 0.85, 2),
+                "avg": t_mean,
+                "high": t_high or round(t_mean * 1.2, 2),
+                "count": int(t_cnt) if t_cnt else None,
+            }
+
+        ann = extract_financial_rows(t.financials, t.balance_sheet, t.cashflow, False, price, shares)
+        qtr = extract_financial_rows(t.quarterly_financials, t.quarterly_balance_sheet, t.quarterly_cashflow, True, price, shares)
+        out["financials"] = {"annual": ann[-5:], "quarterly": qtr[-20:]}
+        if ann:
+            last_a = ann[-1]
+            if out["roic"] is None and last_a.get("roic") is not None:
+                out["roic"] = last_a["roic"]
+            if out["roe"] is None and last_a.get("roe") is not None:
+                out["roe"] = last_a["roe"]
+            if out["opm"] is None and last_a.get("opm") is not None:
+                out["opm"] = last_a["opm"]
+            if out["debtRatio"] is None and last_a.get("debtRatio") is not None:
+                out["debtRatio"] = last_a["debtRatio"]
+
+        raw_news = getattr(t, "news", None) or []
+        parsed_news = []
+        for n in raw_news[:4]:
+            content = n.get("content") if isinstance(n.get("content"), dict) else n
+            title = content.get("title") or n.get("title")
+            link = (content.get("canonicalUrl") or {}).get("url") or n.get("link") or "#"
+            pub = str(content.get("pubDate") or "")[:10]
+            src = (content.get("provider") or {}).get("displayName") or n.get("publisher") or "뉴스"
             if title:
-                items.append({
-                    "title": title,
-                    "actual": "최신 발표",
-                    "forecast": "뉴스 피드",
-                    "date": pub or datetime.now().strftime("%Y-%m-%d")
-                })
-        if items:
-            return [
-                {"title": "미 연준 FOMC · 한은 기준금리", "actual": "4.50% / 2.75%", "forecast": "기준 정책금리", "date": "공식 기준"},
-                *items[:3]
-            ]
-    except Exception as e:
-        print("매크로 뉴스 스냅샷 경고:", e)
-    return fallback_releases or []
-
-
-def send_telegram_summary(total_count, updated_at):
-    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        return
-    try:
-        msg = f"✅ [Sutock DB 자동 동기화 완료]\n• 기준일: {updated_at}\n• 누적 종목 수: {total_count}종목\n• 경량 인덱스 및 전체 5Y/20Q DB 갱신 완료"
-        data = urlencode({"chat_id": TELEGRAM_CHAT_ID, "text": msg}).encode("utf-8")
-        req = Request(f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage", data=data)
-        urlopen(req, timeout=8).read()
-    except Exception as e:
-        print("텔레그램 알림 전송 경고:", e)
+                parsed_news.append({"title": title, "date": pub, "source": src, "link": link})
+        out["news"] = parsed_news
+    except Exception:
+        pass
+    return tk, out
 
 
 def main():
-    db = load_existing_db()
-    stocks = db.get("stocks", {})
-    targets = collect_target_tickers(stocks)
-    print(f"총 {len(targets)}개 대상 종목 동기화 시작...")
+    t0 = time.time()
+    today_str = datetime.date.today().isoformat()
+    existing_map = load_existing_db()
+    universe = get_universe(existing_map)
+    print(f"[INFO] 대상 유니버스: {len(universe)}종목")
 
-    five_years_ago = (datetime.now() - timedelta(days=1860)).strftime("%Y-%m-%d")
-    fourteen_days_ago = (datetime.now() - timedelta(days=14)).strftime("%Y-%m-%d")
+    macro = fetch_macro_snapshot()
+    releases = fetch_macro_news()
 
-    new_targets = [t for t in targets if len(stocks.get(t[0], {}).get("candles", [])) < 100]
-    inc_targets = [t for t in targets if len(stocks.get(t[0], {}).get("candles", [])) >= 100]
+    # 기존 일봉 재사용 + 최근 14일 증분 업데이트 (액면분할 괴리 시 5년 전체 재수집)
+    need_full = []
+    need_inc = []
+    for item in universe:
+        tk = item["ticker"]
+        old = existing_map.get(tk)
+        if old and len(old.get("candles", [])) >= 60:
+            need_inc.append(tk)
+        else:
+            need_full.append(tk)
 
-    candle_frames = {}
-    if new_targets:
-        print(f"신규 5년 일봉 배치 수집: {len(new_targets)}종목")
-        candle_frames.update(batch_download_candles(new_targets, five_years_ago))
-    if inc_targets:
-        print(f"기존 14일 증분 일봉 배치 수집: {len(inc_targets)}종목")
-        candle_frames.update(batch_download_candles(inc_targets, fourteen_days_ago))
+    full_candles = download_candles_batch(need_full, period="5y") if need_full else {}
+    inc_candles = download_candles_batch(need_inc, period="1mo") if need_inc else {}
 
-    fund_queue = []
-    split_suspects = []
-    for tk, name, market, marcap_krx in targets:
-        existing = stocks.get(tk, {})
-        old_candles = existing.get("candles", [])
-        candle_map = {c[0]: c for c in old_candles}
-        hist = candle_frames.get(tk)
-
-        if hist is not None and not hist.empty:
-            split_detected = False
-            for dt_idx, row in hist.iterrows():
-                d_str = dt_idx.strftime("%Y-%m-%d")
-                c_val = safe_float(row.get("Close"))
-                if c_val is None or c_val <= 0:
-                    continue
-                if d_str in candle_map and (safe_float(candle_map[d_str][4]) or 0) > 0:
-                    old_c = safe_float(candle_map[d_str][4])
-                    if abs(c_val - old_c) / old_c > 0.02:
-                        split_detected = True
+    split_recheck = []
+    merged_candles = {}
+    for item in universe:
+        tk = item["ticker"]
+        if tk in full_candles:
+            merged_candles[tk] = full_candles[tk]
+            continue
+        old_bars = (existing_map.get(tk) or {}).get("candles", [])
+        new_bars = inc_candles.get(tk, [])
+        if old_bars and new_bars:
+            old_map = {b[0]: b for b in old_bars}
+            overlap_ok = True
+            for nb in new_bars:
+                if nb[0] in old_map:
+                    oc = old_map[nb[0]][4]
+                    if oc > 0 and abs(nb[4] - oc) / oc > 0.025:
+                        overlap_ok = False
                         break
-            if split_detected:
-                split_suspects.append((tk, name, market, marcap_krx))
-                continue
+            if not overlap_ok:
+                split_recheck.append(tk)
+            else:
+                for nb in new_bars:
+                    old_map[nb[0]] = nb
+                merged_candles[tk] = [old_map[d] for d in sorted(old_map.keys())][-1300:]
+        elif old_bars:
+            merged_candles[tk] = old_bars
 
-            for dt_idx, row in hist.iterrows():
-                d_str = dt_idx.strftime("%Y-%m-%d")
-                c_val = safe_float(row.get("Close"))
-                if c_val is None or c_val <= 0:
-                    continue
-                o_val = safe_float(row.get("Open")) or c_val
-                h_val = safe_float(row.get("High")) or c_val
-                l_val = safe_float(row.get("Low")) or c_val
-                v_val = int(safe_float(row.get("Volume")) or 0)
-                candle_map[d_str] = [d_str, round(o_val, 2), round(h_val, 2), round(l_val, 2), round(c_val, 2), v_val]
+    if split_recheck:
+        print(f"[INFO] 액면분할/수정주가 괴리 감지 {len(split_recheck)}종목 5년 재수집")
+        re_bars = download_candles_batch(split_recheck, period="5y")
+        merged_candles.update(re_bars)
 
-        merged_candles = sorted(candle_map.values(), key=lambda x: x[0])[-1300:]
-        if not merged_candles:
-            continue
-
-        monthly_map = {str(c[0])[:7]: (safe_float(c[4]) or 0.0) for c in merged_candles}
-        monthly_prices = [[ym, p] for ym, p in sorted(monthly_map.items())[-60:]]
-        old_fund = existing.get("fundamentals", {})
-
-        stocks[tk] = {
-            "name": name,
-            "market": market,
-            "candles": merged_candles,
-            "monthlyPrices": monthly_prices,
-            "fundamentals": old_fund
-        }
-
-        if should_refresh_fundamentals(old_fund):
-            fund_queue.append((tk, name, marcap_krx, merged_candles, old_fund))
-
-    if split_suspects:
-        print(f"액면분할/수정주가 괴리 감지 {len(split_suspects)}종목 → 5년 전체 재수집 실행...")
-        refreshed_frames = batch_download_candles(split_suspects, five_years_ago)
-        for tk, name, market, marcap_krx in split_suspects:
-            hist = refreshed_frames.get(tk)
-            if hist is None or hist.empty:
-                continue
-            new_candles = []
-            for dt_idx, row in hist.iterrows():
-                c_val = safe_float(row.get("Close"))
-                if c_val is None or c_val <= 0:
-                    continue
-                o_val = safe_float(row.get("Open")) or c_val
-                h_val = safe_float(row.get("High")) or c_val
-                l_val = safe_float(row.get("Low")) or c_val
-                v_val = int(safe_float(row.get("Volume")) or 0)
-                new_candles.append([dt_idx.strftime("%Y-%m-%d"), round(o_val, 2), round(h_val, 2), round(l_val, 2), round(c_val, 2), v_val])
-            merged_candles = sorted(new_candles, key=lambda x: x[0])[-1300:]
-            if not merged_candles:
-                continue
-            monthly_map = {str(c[0])[:7]: (safe_float(c[4]) or 0.0) for c in merged_candles}
-            monthly_prices = [[ym, p] for ym, p in sorted(monthly_map.items())[-60:]]
-            old_fund = stocks.get(tk, {}).get("fundamentals", {})
-            stocks[tk] = {
-                "name": name,
-                "market": market,
-                "candles": merged_candles,
-                "monthlyPrices": monthly_prices,
-                "fundamentals": old_fund
-            }
-            fund_queue.append((tk, name, marcap_krx, merged_candles, old_fund))
-
-    dart_map = fetch_opendart_treasury_map()
-    if fund_queue:
-        print(f"재무·목표주가·자사주 병렬 갱신: {len(fund_queue)}종목")
-        with ThreadPoolExecutor(max_workers=5) as ex:
-            futs = [
-                ex.submit(fetch_single_fundamental, tk, nm, mc, cs, of, dart_map)
-                for (tk, nm, mc, cs, of) in fund_queue
-            ]
-            for fut in as_completed(futs):
-                try:
-                    tk, updated_fund = fut.result()
-                    if tk in stocks:
-                        stocks[tk]["fundamentals"] = updated_fund
-                except Exception as e:
-                    print("병렬 재무 병합 오류:", e)
-
-    updated_at = datetime.now().strftime("%Y-%m-%d")
-    db["updated_at"] = updated_at
-    db["macro"] = fetch_macro_snapshot()
-    db["releases"] = fetch_macro_releases_snapshot(db.get("releases", []))
-    db["stocks"] = stocks
-
-    clean_db = sanitize_for_json(db)
-    with gzip.open(DB_PATH, "wt", encoding="utf-8") as f:
-        json.dump(clean_db, f, ensure_ascii=False, allow_nan=False)
-
-    # Ultra-lightweight scalar-only index DB (~150-250KB) for instant Home & Screener load
-    index_stocks = {}
-    for tk, item in stocks.items():
-        cs = item.get("candles", [])
-        if not cs:
-            continue
-        f_full = item.get("fundamentals", {}) or {}
-        scalar_fund = {
-            "per": f_full.get("per", 0),
-            "forwardPe": f_full.get("forwardPe", 0),
-            "pbr": f_full.get("pbr", 0),
-            "psr": f_full.get("psr", 0),
-            "roe": f_full.get("roe", 0),
-            "opMargin": f_full.get("opMargin"),
-            "debtRatio": f_full.get("debtRatio"),
-            "divYield": f_full.get("divYield", 0),
-            "marcap": f_full.get("marcap", 0),
-            "target": f_full.get("target")
-        }
-        index_stocks[tk] = {
-            "name": item.get("name", tk),
-            "market": item.get("market", ""),
-            "summary": build_stock_summary(cs),
-            "fundamentals": scalar_fund
-        }
-
-    index_db = sanitize_for_json({
-        "updated_at": updated_at,
-        "macro": clean_db.get("macro", {}),
-        "releases": clean_db.get("releases", []),
-        "stocks": index_stocks
-    })
-    with gzip.open(INDEX_PATH, "wt", encoding="utf-8") as f:
-        json.dump(index_db, f, ensure_ascii=False, allow_nan=False)
-
-    summary_rows = []
-    for tk, item in stocks.items():
-        cs = item.get("candles", [])
-        if not cs:
-            continue
-        f = item.get("fundamentals", {})
-        summary_rows.append({
-            "티커": tk, "종목명": item.get("name", tk), "시장": item.get("market", ""),
-            "기준일": cs[-1][0], "종가": cs[-1][4], "거래량": cs[-1][5],
-            "PER": f.get("per", 0), "Forward_PER": f.get("forwardPe", 0),
-            "PBR": f.get("pbr", 0), "ROE": f.get("roe", 0), "시가총액": f.get("marcap", 0)
-        })
-    if summary_rows:
+    # 재무제표 주간 캐시 확인 (7일 주기로 분할 갱신)
+    fin_cache = {}
+    if os.path.exists(CACHE_META_PATH):
         try:
-            pd.DataFrame(summary_rows).to_excel(EXCEL_PATH, index=False)
-        except Exception as e:
-            print("엑셀 요약 저장 경고:", e)
+            with open(CACHE_META_PATH, "r", encoding="utf-8") as f:
+                fin_cache = json.load(f)
+        except Exception:
+            fin_cache = {}
 
-    send_telegram_summary(len(stocks), updated_at)
-    print(f"완료: 총 {len(stocks)}종목 저장 완료.")
+    now_ts = time.time()
+    to_fetch_fund = []
+    for item in universe:
+        tk = item["ticker"]
+        if not merged_candles.get(tk):
+            continue
+        old = existing_map.get(tk) or {}
+        last_ts = fin_cache.get(tk, 0)
+        has_fin = bool((old.get("financials") or {}).get("annual"))
+        if not has_fin or (now_ts - last_ts) > 7 * 86400:
+            to_fetch_fund.append(item)
+
+    to_fetch_fund = to_fetch_fund[:220]  # 실행 시간 5분 이내 보장
+    print(f"[INFO] 재무·컨센서스 갱신 대상: {len(to_fetch_fund)}종목")
+
+    fund_results = {}
+    if to_fetch_fund:
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            futs = {}
+            for item in to_fetch_fund:
+                bars = merged_candles.get(item["ticker"], [])
+                p = bars[-1][4] if bars else 0
+                futs[ex.submit(fetch_fundamentals_worker, item, p)] = item["ticker"]
+            for fut in as_completed(futs):
+                tk, res = fut.result()
+                fund_results[tk] = res
+                fin_cache[tk] = now_ts
+
+    try:
+        with open(CACHE_META_PATH, "w", encoding="utf-8") as f:
+            json.dump(fin_cache, f)
+    except Exception:
+        pass
+
+    final_stocks = []
+    index_stocks = []
+
+    for item in universe:
+        tk = item["ticker"]
+        bars = merged_candles.get(tk, [])
+        if not bars:
+            continue
+        old = existing_map.get(tk) or {}
+        f_new = fund_results.get(tk)
+
+        cur_close = bars[-1][4]
+        prev_close = bars[-2][4] if len(bars) >= 2 else cur_close
+        chg_pct = ((cur_close - prev_close) / prev_close * 100.0) if prev_close > 0 else 0.0
+        tv = cur_close * (bars[-1][5] or 0)
+
+        closes = np.array([b[4] for b in bars], dtype=float)
+        rsi = compute_rsi(closes, 14)
+
+        ret_3y = None
+        if len(bars) >= 720 and bars[-720][4] > 0:
+            ret_3y = round(((cur_close - bars[-720][4]) / bars[-720][4]) * 100.0, 1)
+        elif len(bars) >= 250 and bars[0][4] > 0:
+            ret_3y = round(((cur_close - bars[0][4]) / bars[0][4]) * 100.0, 1)
+
+        src = f_new if f_new else old
+        rec = {
+            "ticker": tk,
+            "name": item["name"],
+            "market": item["market"],
+            "price": round(cur_close, 2),
+            "changePct": round(chg_pct, 2),
+            "tradingValue": round(tv, 0),
+            "marketCap": src.get("marketCap") or old.get("marketCap") or 0,
+            "per": src.get("per") if src.get("per") is not None else old.get("per"),
+            "forwardPer": src.get("forwardPer") if src.get("forwardPer") is not None else old.get("forwardPer"),
+            "pbr": src.get("pbr") if src.get("pbr") is not None else old.get("pbr"),
+            "psr": src.get("psr") if src.get("psr") is not None else old.get("psr"),
+            "roe": src.get("roe") if src.get("roe") is not None else old.get("roe"),
+            "roic": src.get("roic") if src.get("roic") is not None else old.get("roic"),
+            "opm": src.get("opm") if src.get("opm") is not None else old.get("opm"),
+            "debtRatio": src.get("debtRatio") if src.get("debtRatio") is not None else old.get("debtRatio"),
+            "dividendYield": src.get("dividendYield") if src.get("dividendYield") is not None else (old.get("dividendYield") or 0.0),
+            "return3Y": ret_3y,
+            "rsi": rsi,
+            "analyst": src.get("analyst") or old.get("analyst"),
+            "candles": bars,
+            "financials": src.get("financials") if (src.get("financials") or {}).get("annual") else (old.get("financials") or {"annual": [], "quarterly": []}),
+            "buybacks": old.get("buybacks") or [],
+            "news": src.get("news") if src.get("news") else (old.get("news") or []),
+        }
+        final_stocks.append(rec)
+
+        idx_rec = {k: v for k, v in rec.items() if k not in ("candles", "financials", "buybacks", "news")}
+        index_stocks.append(idx_rec)
+
+    db_payload = sanitize_for_json({
+        "updated_at": today_str,
+        "count": len(final_stocks),
+        "macro": macro,
+        "releases": releases,
+        "stocks": final_stocks,
+    })
+
+    idx_payload = sanitize_for_json({
+        "updated_at": today_str,
+        "count": len(index_stocks),
+        "macro": macro,
+        "releases": releases,
+        "stocks": index_stocks,
+    })
+
+    with gzip.open(DB_PATH, "wt", encoding="utf-8", compresslevel=6) as f:
+        json.dump(db_payload, f, ensure_ascii=False, allow_nan=False)
+
+    with gzip.open(INDEX_PATH, "wt", encoding="utf-8", compresslevel=6) as f:
+        json.dump(idx_payload, f, ensure_ascii=False, allow_nan=False)
+
+    try:
+        df_xlsx = pd.DataFrame(index_stocks)
+        df_xlsx.to_excel(XLSX_PATH, index=False)
+    except Exception:
+        pass
+
+    elapsed = round(time.time() - t0, 1)
+    print(f"[DONE] {len(final_stocks)}종목 저장 완료 ({elapsed}s)")
+
+    if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
+        try:
+            msg = f"✅ Sutock DB 자동 동기화 완료\n- 기준일: {today_str}\n- 종목수: {len(final_stocks)}종목\n- 소요시간: {elapsed}초"
+            requests.post(
+                f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage",
+                json={"chat_id": TELEGRAM_CHAT_ID, "text": msg},
+                timeout=6,
+            )
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

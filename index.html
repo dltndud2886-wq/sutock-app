@@ -1360,6 +1360,7 @@
       checkGithubActionsRunning();
 
       // Step 2: Fast Lightweight Index
+      let indexErrMsg = '';
       try {
         const idxDb = await fetchAndDecompressGzipJson('./sutock_index.json.gz', (ratio, recv) => {
           setSyncStep('index', 'RUNNING', `${Math.round(recv / 1024)}KB 수신중`, 15 + ratio * 20, '약 2~4초');
@@ -1367,7 +1368,8 @@
         applyLoadedDbObject(idxDb, false);
         setSyncStep('index', 'DONE', `${analyzedStocks.length}종목 요약 완료`, 35, '약 2초');
       } catch (e) {
-        setSyncStep('index', 'ERR', '경량 인덱스 미생성/지연', 30, '약 2초', `경량 인덱스 수신 실패: ${e.message}`);
+        indexErrMsg = `경량 인덱스 수신 지연: ${e.message}`;
+        setSyncStep('index', 'RUNNING', '전체 DB로 전환 중...', 30, '약 2초');
       }
 
       // Step 3: Full 5Y + 20Q Database with Real Byte Progress & ETA
@@ -1380,7 +1382,13 @@
         });
         applyLoadedDbObject(fullDb, true);
         setSyncStep('fulldb', 'DONE', `${analyzedStocks.length}종목 (${fullDb.updated_at || TODAY_STR})`, 78, '약 1초');
+        if (indexErrMsg) {
+          setSyncStep('index', 'DONE', '전체 DB로 대체 완료', 78, '약 1초');
+        }
       } catch (e) {
+        if (indexErrMsg) {
+          setSyncStep('index', 'ERR', '경량 인덱스 미생성', 75, '약 1초', indexErrMsg);
+        }
         setSyncStep('fulldb', 'ERR', '전체 DB 수신 실패', 75, '약 1초', `전체 DB(sutock_db.json.gz) 수신 오류: ${e.message}`);
       }
 
@@ -1545,15 +1553,16 @@
 
     async function fetchLiveMacroReleases() {
       const tag = document.getElementById('releases-sync-tag');
+      const hasDbSnapshot = macroReleases.some(r => r.actual && r.actual !== '수신중');
       if (tag) {
-        tag.textContent = '⏳ 최신 뉴스 수신 중...';
+        tag.textContent = '⏳ 최신 뉴스 확인 중...';
         tag.className = 'text-[11px] text-blue-300 font-bold animate-pulse';
       }
 
       try {
         const q = encodeURIComponent('FOMC 기준금리 OR 한국은행 기준금리 OR 미국 CPI 물가');
         const rssUrl = `https://news.google.com/rss/search?q=${q}&hl=ko&gl=KR&ceid=KR:ko`;
-        const xmlTxt = await fetchTextWithProxyFallback(rssUrl, 6000);
+        const xmlTxt = await fetchTextWithProxyFallback(rssUrl, 4500);
         const doc = new DOMParser().parseFromString(xmlTxt, 'text/xml');
         const items = Array.from(doc.querySelectorAll('item'))
           .map(it => {
@@ -1588,57 +1597,78 @@
         throw new Error('수신된 최신 뉴스 항목이 0건입니다.');
       } catch (e) {
         renderHomeReleases();
-        if (tag) {
-          tag.textContent = '⚠️ 뉴스 수신오류 (스냅샷 표시)';
-          tag.className = 'text-[11px] text-rose-400 font-bold';
+        if (hasDbSnapshot) {
+          if (tag) {
+            tag.textContent = '🟢 DB 스냅샷 뉴스 표시';
+            tag.className = 'text-[11px] text-emerald-400 font-bold';
+          }
+          setSyncStep('news', 'DONE', '완료 (DB 스냅샷 사용)', 100, '완료');
+        } else {
+          if (tag) {
+            tag.textContent = '⚠️ 뉴스 수신오류';
+            tag.className = 'text-[11px] text-rose-400 font-bold';
+          }
+          setSyncStep('news', 'ERR', '뉴스 피드 수신 실패', 100, '완료', `매크로 뉴스 수신 실패: ${e.message}`);
         }
-        setSyncStep('news', 'ERR', '뉴스 피드 수신 실패', 100, '완료', `매크로 뉴스 수신 실패: ${e.message}`);
       }
     }
 
-    function renderHomeReleases() {
-      const box = document.getElementById('home-releases-box');
-      if (!box) return;
-      box.innerHTML = macroReleases.slice(0, 4).map(r => `
-        <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-950/90 border border-slate-800/80">
-          <div class="min-w-0">
-            <div class="font-bold text-slate-200 truncate">${r.title}</div>
-            <div class="text-[10px] text-slate-400">${r.date || ''} · ${r.forecast || '-'}</div>
-          </div>
-          <span class="px-2 py-0.5 rounded-lg bg-blue-500/15 text-blue-300 font-black shrink-0">${r.actual}</span>
-        </div>
-      `).join('');
+    // ==================== 7. NAVIGATION, QUICK SEARCH, HOME, SCREENER & WATCHLIST ====================
+    function switchTab(tab) {
+      currentTab = tab;
+      document.querySelectorAll('.tab-view').forEach(el => el.classList.add('hidden'));
+      const target = document.getElementById(`tab-${tab}`);
+      if (target) target.classList.remove('hidden');
+
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        const active = btn.dataset.nav === tab;
+        btn.classList.toggle('bg-blue-600', active);
+        btn.classList.toggle('text-white', active);
+        btn.classList.toggle('text-slate-400', !active);
+      });
+
+      if (tab === 'HOME') {
+        renderHomeReleases();
+        renderHomeStocks();
+        updateAlertBarUI();
+      } else if (tab === 'SCREENER') {
+        runScreener();
+      } else if (tab === 'WATCHLIST') {
+        renderWatchlist();
+      } else if (tab === 'REPORTS') {
+        renderSavedReportsList();
+      } else if (tab === 'SETTINGS') {
+        renderCustomizationSettings();
+      }
     }
 
-    // ==================== 7. NAVIGATION, HOME, SCREENER & WATCHLIST ====================
-    function handleGlobalQuickSearch(rawQuery) {
+    function handleGlobalQuickSearch(q) {
       const dd = document.getElementById('global-search-dropdown');
       const clr = document.getElementById('global-search-clear');
+      const term = String(q || '').trim().toLowerCase();
+      if (clr) clr.classList.toggle('hidden', !term);
       if (!dd) return;
-      const q = String(rawQuery || '').trim().toLowerCase();
-      if (clr) clr.classList.toggle('hidden', !q);
-      if (!q) {
+      if (!term) {
         dd.classList.add('hidden');
-        dd.innerHTML = '';
         return;
       }
-      const matches = analyzedStocks
-        .filter(s => s.name.toLowerCase().includes(q) || s.ticker.toLowerCase().includes(q))
-        .slice(0, 8);
-      if (!matches.length) {
-        dd.innerHTML = `<div class="p-3 text-xs text-slate-400 text-center">일치하는 종목이 없습니다.</div>`;
+      const hits = analyzedStocks
+        .filter(s => s.ticker.toLowerCase().includes(term) || s.name.toLowerCase().includes(term))
+        .slice(0, 12);
+
+      if (!hits.length) {
+        dd.innerHTML = `<div class="px-3 py-2.5 text-xs text-slate-400">일치하는 종목이 없습니다.</div>`;
       } else {
-        dd.innerHTML = matches.map(s => `
-          <button type="button" onclick="selectGlobalQuickStock('${s.ticker}')" class="w-full px-3 py-2 text-left hover:bg-slate-800/90 flex items-center justify-between gap-2 text-xs transition">
-            <div class="min-w-0">
-              <div class="font-extrabold text-white truncate">${s.name}</div>
-              <div class="text-[10px] text-slate-400 font-bold">${s.ticker} · ${s.market}</div>
+        dd.innerHTML = hits.map(s => `
+          <div onclick="clearGlobalQuickSearch(); openStockDetail('${s.ticker}');" class="px-3 py-2 hover:bg-slate-800 flex items-center justify-between gap-2 cursor-pointer text-xs">
+            <div class="truncate">
+              <span class="font-extrabold text-white">${s.name}</span>
+              <span class="ml-1.5 text-[10px] font-bold text-slate-400">${s.ticker}</span>
             </div>
-            <div class="text-right shrink-0">
-              <div class="font-extrabold text-white">${formatPrice(s.ticker, s.price)}</div>
-              <div class="text-[10px] font-extrabold ${s.dayPct >= 0 ? 'text-rose-400' : 'text-sky-400'}">${s.dayPct >= 0 ? '+' : ''}${s.dayPct.toFixed(2)}%</div>
+            <div class="shrink-0 font-extrabold ${s.dayPct >= 0 ? 'text-rose-400' : 'text-sky-400'}">
+              ${formatPrice(s.ticker, s.price)} (${s.dayPct >= 0 ? '+' : ''}${s.dayPct.toFixed(2)}%)
             </div>
-          </button>
+          </div>
         `).join('');
       }
       dd.classList.remove('hidden');
@@ -1653,75 +1683,118 @@
       if (clr) clr.classList.add('hidden');
     }
 
-    function selectGlobalQuickStock(ticker) {
-      clearGlobalQuickSearch();
-      openStockDetail(ticker);
-    }
-
-    function switchTab(tab) {
-      currentTab = tab;
-      document.querySelectorAll('.tab-view').forEach(el => el.classList.add('hidden'));
-      const target = document.getElementById('tab-' + tab);
-      if (target) target.classList.remove('hidden');
-
-      document.querySelectorAll('.nav-btn').forEach(btn => {
-        const isAct = btn.getAttribute('data-nav') === tab;
-        btn.classList.toggle('bg-blue-600', isAct);
-        btn.classList.toggle('text-white', isAct);
-        btn.classList.toggle('text-slate-400', !isAct);
-      });
-
-      if (tab === 'HOME') renderHomeStocks();
-      if (tab === 'SCREENER') runScreener();
-      if (tab === 'WATCHLIST') renderWatchlist();
-      if (tab === 'REPORTS') renderSavedReportsList();
-      if (tab === 'SETTINGS') renderCustomizationSettings();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    function renderHomeReleases() {
+      const box = document.getElementById('home-releases-box');
+      if (!box) return;
+      box.innerHTML = macroReleases.slice(0, 4).map(r => `
+        <div class="px-2.5 py-1.5 rounded-xl bg-slate-950/90 border border-slate-800/80 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="font-bold text-slate-100 truncate">${r.title}</div>
+            <div class="text-[10px] text-slate-400">${r.date || ''} · ${r.forecast || ''}</div>
+          </div>
+          <span class="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 font-extrabold text-[10px] shrink-0">${r.actual || '-'}</span>
+        </div>
+      `).join('');
     }
 
     function setHomeMarket(mkt) {
       homeMarketFilter = mkt;
       ['ALL', 'US', 'KR'].forEach(k => {
-        const b = document.getElementById('hm-mkt-' + k);
-        if (!b) return;
-        const act = k === mkt;
-        b.className = `px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${act ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}`;
+        const btn = document.getElementById(`hm-mkt-${k}`);
+        if (!btn) return;
+        const active = k === mkt;
+        btn.className = active
+          ? 'px-3 py-1.5 rounded-xl text-xs font-extrabold bg-blue-600 text-white transition'
+          : 'px-3 py-1.5 rounded-xl text-xs font-extrabold bg-slate-800 text-slate-300 hover:bg-slate-700 transition';
       });
       renderHomeStocks();
     }
 
-    function sortStockArray(arr, mode) {
-      const copy = [...arr];
-      copy.sort((a, b) => {
-        if (mode === 'TRADING_VALUE') return getComparableKrwValue(b.ticker, b.tradingValue) - getComparableKrwValue(a.ticker, a.tradingValue);
-        if (mode === 'MARCAP') return getComparableKrwValue(b.ticker, b.marcap) - getComparableKrwValue(a.ticker, a.marcap);
-        if (mode === 'DAY_PCT_DESC') return b.dayPct - a.dayPct;
-        if (mode === 'DAY_PCT_ASC') return a.dayPct - b.dayPct;
-        if (mode === 'PER_ASC') return (a.per > 0 ? a.per : 999999) - (b.per > 0 ? b.per : 999999);
-        if (mode === 'FPER_ASC') return (a.forwardPe > 0 ? a.forwardPe : 999999) - (b.forwardPe > 0 ? b.forwardPe : 999999);
-        if (mode === 'ROE_DESC') return (b.roe || -999) - (a.roe || -999);
-        if (mode === 'RET3Y_DESC') return (b.ret3y || -999) - (a.ret3y || -999);
-        if (mode === 'OPM_DESC') return (b.opMargin ?? -999) - (a.opMargin ?? -999);
-        if (mode === 'DIV_DESC') return (b.divYield || 0) - (a.divYield || 0);
-        if (mode === 'DD52_ASC') return (a.drawdown52 || 0) - (b.drawdown52 || 0);
-        if (mode === 'RSI_ASC') return (a.rsiD || 50) - (b.rsiD || 50);
+    function buildStockCardHtml(s) {
+      const isFav = favorites.includes(s.ticker);
+      const tvText = formatAmountCompact(s.ticker, s.tradingValue, true);
+      const mcText = formatAmountCompact(s.ticker, s.marcap, false);
+      const perTxt = s.per > 0 ? `${s.per.toFixed(1)}x` : 'N/A';
+      const fperTxt = s.forwardPe > 0 ? `${s.forwardPe.toFixed(1)}x` : 'N/A';
+      const roeTxt = s.roe !== 0 ? `${s.roe.toFixed(1)}%` : 'N/A';
+      const ret3Txt = `${s.ret3y >= 0 ? '+' : ''}${Math.round(s.ret3y)}%`;
+
+      return `
+        <div onclick="openStockDetail('${s.ticker}')" class="rounded-2xl bg-slate-900/85 hover:bg-slate-800/90 border border-slate-800/90 hover:border-blue-500/50 p-3.5 flex items-center justify-between gap-3 cursor-pointer transition">
+          <div class="min-w-0 space-y-1">
+            <div class="flex items-center gap-1.5">
+              <button type="button" onclick="event.stopPropagation(); toggleFavorite('${s.ticker}')" class="text-base leading-none ${isFav ? 'text-amber-400' : 'text-slate-500 hover:text-amber-300'}">${isFav ? '★' : '☆'}</button>
+              <span class="font-black text-white truncate dynamic-name-fs">${s.name}</span>
+              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-bold text-slate-400 shrink-0">${s.ticker}</span>
+            </div>
+            <div class="flex items-baseline gap-2">
+              <span class="font-black text-white dynamic-price-fs">${formatPrice(s.ticker, s.price)}</span>
+              <span class="text-xs font-extrabold ${s.dayPct >= 0 ? 'text-rose-400' : 'text-sky-400'}">${s.dayPct >= 0 ? '+' : ''}${s.dayPct.toFixed(2)}%</span>
+            </div>
+            <div class="text-[11px] text-slate-400 font-semibold">
+              RSI ${Math.round(s.rsiD)} · 3년 <span class="${s.ret3y >= 0 ? 'text-emerald-400' : 'text-sky-400'} font-bold">${ret3Txt}</span>${s.divYield > 0 ? ` · 배당 ${s.divYield.toFixed(2)}%` : ''}
+            </div>
+          </div>
+
+          <div style="min-width:${uiPrefs.cardBoxWidth}px" class="p-2.5 rounded-xl bg-slate-950/90 border border-slate-800/80 text-right space-y-0.5 dynamic-cardfin-fs shrink-0">
+            <div class="text-slate-300">거래대금 <strong class="text-white">${tvText}</strong></div>
+            <div class="text-slate-400">PER / F.PER <strong class="text-sky-400">${perTxt}</strong> / <strong class="text-indigo-300">${fperTxt}</strong></div>
+            <div class="text-slate-400">ROE / 시총 <strong class="text-emerald-400">${roeTxt}</strong> · <strong class="text-white">${mcText}</strong></div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderHomeStocks() {
+      const grid = document.getElementById('home-stock-grid');
+      const cap = document.getElementById('home-list-caption');
+      if (!grid) return;
+
+      grid.className = `grid grid-cols-1 md:grid-cols-${uiPrefs.gridCols} gap-3`;
+      const term = (document.getElementById('home-search-input')?.value || '').trim().toLowerCase();
+      const sortBy = document.getElementById('home-sort-select')?.value || 'TRADING_VALUE';
+
+      let list = analyzedStocks.filter(s => {
+        if (homeMarketFilter !== 'ALL' && s.market !== homeMarketFilter) return false;
+        if (term && !s.name.toLowerCase().includes(term) && !s.ticker.toLowerCase().includes(term)) return false;
+        return true;
+      });
+
+      list.sort((a, b) => {
+        if (sortBy === 'TRADING_VALUE') return getComparableKrwValue(b.ticker, b.tradingValue) - getComparableKrwValue(a.ticker, a.tradingValue);
+        if (sortBy === 'MARCAP') return getComparableKrwValue(b.ticker, b.marcap) - getComparableKrwValue(a.ticker, a.marcap);
+        if (sortBy === 'DAY_PCT_DESC') return b.dayPct - a.dayPct;
+        if (sortBy === 'DAY_PCT_ASC') return a.dayPct - b.dayPct;
+        if (sortBy === 'PER_ASC') return (a.per > 0 ? a.per : 99999) - (b.per > 0 ? b.per : 99999);
+        if (sortBy === 'FPER_ASC') return (a.forwardPe > 0 ? a.forwardPe : 99999) - (b.forwardPe > 0 ? b.forwardPe : 99999);
+        if (sortBy === 'ROE_DESC') return b.roe - a.roe;
+        if (sortBy === 'RET3Y_DESC') return b.ret3y - a.ret3y;
         return 0;
       });
-      return copy;
+
+      const shown = list.slice(0, 60);
+      if (cap) {
+        cap.textContent = `표시 ${shown.length} / 전체 ${list.length}종목 (원화 환율 1$ = ${currentUsdKrwRate.toLocaleString()}원 기준)`;
+      }
+      grid.innerHTML = shown.length
+        ? shown.map(buildStockCardHtml).join('')
+        : `<div class="col-span-full p-8 text-center text-xs text-slate-400 rounded-2xl bg-slate-900/60 border border-slate-800">조건에 맞는 종목이 없습니다.</div>`;
     }
 
-    function toggleFavorite(tk, ev) {
-      if (ev) ev.stopPropagation();
+    function toggleFavorite(tk) {
       const idx = favorites.indexOf(tk);
       if (idx >= 0) favorites.splice(idx, 1);
-      else favorites.push(tk);
+      else favorites.unshift(tk);
       localStorage.setItem('sutock_favorites', JSON.stringify(favorites));
       renderHomeStocks();
-      runScreener();
       renderWatchlist();
       if (currentTab === 'DETAIL' && currentTicker === tk) {
         const btn = document.getElementById('detail-fav-btn');
-        if (btn) btn.textContent = favorites.includes(tk) ? '★' : '☆';
+        if (btn) {
+          const isFav = favorites.includes(tk);
+          btn.textContent = isFav ? '★' : '☆';
+          btn.classList.toggle('text-amber-400', isFav);
+        }
       }
     }
 
@@ -1729,122 +1802,44 @@
       if (currentTicker) toggleFavorite(currentTicker);
     }
 
-    function buildStockCardHtml(s) {
-      const isFav = favorites.includes(s.ticker);
-      const rep = savedReports[s.ticker];
-      const perTxt = s.per > 0 ? s.per.toFixed(1) + 'x' : 'N/A';
-      const fperTxt = s.forwardPe > 0 ? s.forwardPe.toFixed(1) + 'x' : 'N/A';
-      const roeTxt = s.roe !== 0 ? s.roe.toFixed(1) + '%' : 'N/A';
-      const tvTxt = formatAmountCompact(s.ticker, s.tradingValue, !isKoreanTicker(s.ticker));
-      const mcTxt = formatAmountCompact(s.ticker, s.marcap, false);
-
-      return `
-        <div onclick="openStockDetail('${s.ticker}')" class="rounded-2xl bg-slate-900/85 hover:bg-slate-800/85 border border-slate-800/90 hover:border-blue-500/40 p-3.5 cursor-pointer transition flex items-center justify-between gap-3">
-          <div class="min-w-0 flex-1 space-y-1">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <button type="button" onclick="toggleFavorite('${s.ticker}', event)" class="text-base leading-none ${isFav ? 'text-amber-400' : 'text-slate-500 hover:text-amber-300'}">${isFav ? '★' : '☆'}</button>
-              <span class="font-black text-white truncate dynamic-name-fs">${s.name}</span>
-              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-extrabold text-slate-300">${s.ticker}</span>
-              ${rep ? '<span class="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 text-[10px] font-extrabold">📑 리포트</span>' : ''}
-            </div>
-            <div class="flex items-baseline gap-2 flex-wrap">
-              <span class="font-black text-white dynamic-price-fs">${formatPrice(s.ticker, s.price)}</span>
-              <span class="text-xs font-extrabold ${s.dayPct >= 0 ? 'text-rose-400' : 'text-sky-400'}">${s.dayPct >= 0 ? '+' : ''}${s.dayPct.toFixed(2)}%</span>
-            </div>
-            <div class="flex items-center gap-2 text-[11px] text-slate-400 font-bold flex-wrap">
-              <span>RSI ${s.rsiD.toFixed(0)}</span>
-              <span>·</span>
-              <span>3년 <strong class="${s.ret3y >= 0 ? 'text-emerald-400' : 'text-sky-400'}">${s.ret3y >= 0 ? '+' : ''}${s.ret3y.toFixed(0)}%</strong></span>
-              ${s.divYield > 0 ? `<span>· 배당 ${s.divYield.toFixed(2)}%</span>` : ''}
-            </div>
-          </div>
-
-          <div style="min-width:${uiPrefs.cardBoxWidth}px" class="rounded-xl bg-slate-950/90 border border-slate-800/90 p-2.5 text-right shrink-0 space-y-0.5 dynamic-cardfin-fs">
-            <div class="text-slate-400 font-bold truncate">거래대금 <strong class="text-slate-100">${tvTxt}</strong></div>
-            <div class="text-slate-400 font-bold">PER / F.PER <strong class="text-blue-300">${perTxt}</strong> / <strong class="text-indigo-300">${fperTxt}</strong></div>
-            <div class="text-slate-400 font-bold">ROE / 시총 <strong class="text-emerald-300">${roeTxt}</strong> · <strong class="text-slate-200">${mcTxt}</strong></div>
-          </div>
-        </div>
-      `;
-    }
-
-    function applyGridColClasses(el) {
-      if (!el) return;
-      const cols = Number(uiPrefs.gridCols || 2);
-      el.className = cols === 1
-        ? 'grid grid-cols-1 gap-3'
-        : (cols === 3 ? 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3' : 'grid grid-cols-1 md:grid-cols-2 gap-3');
-    }
-
-    function renderHomeStocks() {
-      const grid = document.getElementById('home-stock-grid');
-      const cap = document.getElementById('home-list-caption');
+    function renderWatchlist() {
+      const grid = document.getElementById('watchlist-stock-grid');
+      const badge = document.getElementById('watchlist-count-badge');
       if (!grid) return;
-      applyGridColClasses(grid);
-
-      const q = (document.getElementById('home-search-input')?.value || '').trim().toLowerCase();
-      const sortMode = document.getElementById('home-sort-select')?.value || 'TRADING_VALUE';
-
-      let list = analyzedStocks.filter(s => {
-        if (homeMarketFilter !== 'ALL' && s.market !== homeMarketFilter) return false;
-        if (q && !s.name.toLowerCase().includes(q) && !s.ticker.toLowerCase().includes(q)) return false;
-        return true;
-      });
-      list = sortStockArray(list, sortMode);
-      const sliced = list.slice(0, 60);
-      if (cap) cap.textContent = `표시 ${sliced.length} / 전체 ${list.length}종목 (원화 환율 1$ = ${currentUsdKrwRate.toLocaleString()}원 기준)`;
-      grid.innerHTML = sliced.length
-        ? sliced.map(buildStockCardHtml).join('')
-        : '<div class="col-span-full p-8 text-center text-xs text-slate-400 rounded-2xl bg-slate-900/60 border border-slate-800">조건에 맞는 종목이 없습니다.</div>';
+      const items = analyzedStocks.filter(s => favorites.includes(s.ticker));
+      if (badge) badge.textContent = `${items.length}종목 보유중`;
+      grid.innerHTML = items.length
+        ? items.map(buildStockCardHtml).join('')
+        : `<div class="col-span-full p-8 text-center text-xs text-slate-400 rounded-2xl bg-slate-900/60 border border-slate-800">등록된 관심주식이 없습니다. 종목 카드의 ☆ 버튼을 눌러 추가하세요.</div>`;
     }
-
-    // ==================== 8. SCREENER & WATCHLIST ====================
-    const SCREENER_DEFS = [
-      { id: 'perMax', label: 'PER 이하 (배)', min: 1, max: 150, step: 1, def: 150 },
-      { id: 'fperMax', label: 'Forward PER 이하', min: 1, max: 150, step: 1, def: 150 },
-      { id: 'pbrMax', label: 'PBR 이하 (배)', min: 0.2, max: 60, step: 0.2, def: 60 },
-      { id: 'roeMin', label: 'ROE 이상 (%)', min: -20, max: 100, step: 1, def: -20 },
-      { id: 'opmMin', label: '영업이익률 이상 (%)', min: -20, max: 70, step: 1, def: -20 },
-      { id: 'debtMax', label: '부채비율 이하 (%)', min: 10, max: 500, step: 10, def: 500 },
-      { id: 'divMin', label: '배당률 이상 (%)', min: 0, max: 12, step: 0.2, def: 0 },
-      { id: 'dd52Min', label: '52주 낙폭 이상 (%)', min: 0, max: 80, step: 2, def: 0 },
-      { id: 'rsiMax', label: '일봉 RSI 이하', min: 15, max: 100, step: 1, def: 100 },
-      { id: 'ret3yMin', label: '3년 수익률 이상 (%)', min: -80, max: 300, step: 5, def: -80 }
-    ];
 
     function initScreenerControls() {
       const box = document.getElementById('screener-filters-grid');
       if (!box) return;
-      box.innerHTML = SCREENER_DEFS.map(d => `
-        <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800/90 space-y-1.5">
-          <div class="flex items-center justify-between gap-1">
-            <span class="font-bold text-slate-300 truncate">${d.label}</span>
-            <input id="scr-num-${d.id}" type="number" step="${d.step}" value="${d.def}" oninput="syncScreenerInput('${d.id}', this.value)" class="w-16 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-right font-extrabold text-blue-300" />
-          </div>
-          <input id="scr-rng-${d.id}" type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${d.def}" oninput="syncScreenerRange('${d.id}', this.value)" class="w-full accent-blue-500 cursor-pointer" />
+      const defs = [
+        { id: 'scr-per-max', label: 'PER 상한 (≤)', ph: '예: 25' },
+        { id: 'scr-fper-max', label: 'Forward PER 상한 (≤)', ph: '예: 20' },
+        { id: 'scr-pbr-max', label: 'PBR 상한 (≤)', ph: '예: 3.5' },
+        { id: 'scr-roe-min', label: 'ROE 하한 (≥ %)', ph: '예: 12' },
+        { id: 'scr-opm-min', label: '영업이익률 하한 (≥ %)', ph: '예: 10' },
+        { id: 'scr-debt-max', label: '부채비율 상한 (≤ %)', ph: '예: 150' },
+        { id: 'scr-div-min', label: '배당률 하한 (≥ %)', ph: '예: 2.0' },
+        { id: 'scr-rsi-max', label: '일봉 RSI 상한 (≤)', ph: '예: 40' },
+        { id: 'scr-dd52-max', label: '52주 고점대비 (≤ %)', ph: '예: -15' },
+        { id: 'scr-ret3y-min', label: '3년 수익률 하한 (≥ %)', ph: '예: 20' }
+      ];
+      box.innerHTML = defs.map(d => `
+        <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+          <label class="block text-[11px] font-bold text-slate-400">${d.label}</label>
+          <input id="${d.id}" type="number" step="any" placeholder="${d.ph}" oninput="runScreener()" class="w-full px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white font-bold focus:outline-none focus:border-blue-500" />
         </div>
       `).join('');
     }
 
-    function syncScreenerRange(id, val) {
-      const num = document.getElementById('scr-num-' + id);
-      if (num) num.value = val;
-      runScreener();
-    }
-
-    function syncScreenerInput(id, val) {
-      const rng = document.getElementById('scr-rng-' + id);
-      if (rng) rng.value = val;
-      runScreener();
-    }
-
     function resetScreenerFilters() {
-      SCREENER_DEFS.forEach(d => {
-        const n = document.getElementById('scr-num-' + d.id);
-        const r = document.getElementById('scr-rng-' + d.id);
-        if (n) n.value = d.def;
-        if (r) r.value = d.def;
-      });
+      document.querySelectorAll('#screener-filters-grid input').forEach(inp => { inp.value = ''; });
+      const mkt = document.getElementById('scr-market');
+      if (mkt) mkt.value = 'ALL';
       runScreener();
     }
 
@@ -1852,182 +1847,708 @@
       const grid = document.getElementById('screener-stock-grid');
       const cntEl = document.getElementById('screener-result-count');
       if (!grid) return;
-      applyGridColClasses(grid);
+
+      const numOrNull = id => {
+        const raw = document.getElementById(id)?.value;
+        if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+        const n = Number(raw);
+        return isFinite(n) ? n : null;
+      };
 
       const mkt = document.getElementById('scr-market')?.value || 'ALL';
-      const sortMode = document.getElementById('scr-sort')?.value || 'TRADING_VALUE';
-      const vals = {};
-      SCREENER_DEFS.forEach(d => {
-        vals[d.id] = Number(document.getElementById('scr-num-' + d.id)?.value ?? d.def);
-      });
+      const sortBy = document.getElementById('scr-sort')?.value || 'TRADING_VALUE';
+      const perMax = numOrNull('scr-per-max');
+      const fperMax = numOrNull('scr-fper-max');
+      const pbrMax = numOrNull('scr-pbr-max');
+      const roeMin = numOrNull('scr-roe-min');
+      const opmMin = numOrNull('scr-opm-min');
+      const debtMax = numOrNull('scr-debt-max');
+      const divMin = numOrNull('scr-div-min');
+      const rsiMax = numOrNull('scr-rsi-max');
+      const dd52Max = numOrNull('scr-dd52-max');
+      const ret3yMin = numOrNull('scr-ret3y-min');
 
-      let list = analyzedStocks.filter(s => {
+      let res = analyzedStocks.filter(s => {
         if (mkt !== 'ALL' && s.market !== mkt) return false;
-        if (vals.perMax < 150 && (s.per <= 0 || s.per > vals.perMax)) return false;
-        if (vals.fperMax < 150 && (s.forwardPe <= 0 || s.forwardPe > vals.fperMax)) return false;
-        if (vals.pbrMax < 60 && (s.pbr <= 0 || s.pbr > vals.pbrMax)) return false;
-        if (vals.roeMin > -20 && (s.roe === 0 || s.roe < vals.roeMin)) return false;
-        if (vals.opmMin > -20 && (s.opMargin === null || s.opMargin < vals.opmMin)) return false;
-        if (vals.debtMax < 500 && (s.debtRatio === null || s.debtRatio > vals.debtMax)) return false;
-        if (vals.divMin > 0 && s.divYield < vals.divMin) return false;
-        if (vals.dd52Min > 0 && Math.abs(Math.min(0, s.drawdown52)) < vals.dd52Min) return false;
-        if (vals.rsiMax < 100 && s.rsiD > vals.rsiMax) return false;
-        if (vals.ret3yMin > -80 && s.ret3y < vals.ret3yMin) return false;
+        if (perMax !== null && !(s.per > 0 && s.per <= perMax)) return false;
+        if (fperMax !== null && !(s.forwardPe > 0 && s.forwardPe <= fperMax)) return false;
+        if (pbrMax !== null && !(s.pbr > 0 && s.pbr <= pbrMax)) return false;
+        if (roeMin !== null && !(s.roe >= roeMin)) return false;
+        if (opmMin !== null && !(s.opMargin !== null && s.opMargin >= opmMin)) return false;
+        if (debtMax !== null && !(s.debtRatio !== null && s.debtRatio <= debtMax)) return false;
+        if (divMin !== null && !(s.divYield >= divMin)) return false;
+        if (rsiMax !== null && !(s.rsiD <= rsiMax)) return false;
+        if (dd52Max !== null && !(s.drawdown52 <= dd52Max)) return false;
+        if (ret3yMin !== null && !(s.ret3y >= ret3yMin)) return false;
         return true;
       });
 
-      list = sortStockArray(list, sortMode);
-      if (cntEl) cntEl.textContent = `조건 일치 ${list.length}종목`;
-      grid.innerHTML = list.length
-        ? list.slice(0, 60).map(buildStockCardHtml).join('')
-        : '<div class="col-span-full p-8 text-center text-xs text-slate-400 rounded-2xl bg-slate-900/60 border border-slate-800">설정한 퀀트 조건에 모두 부합하는 종목이 없습니다. 필터 범위를 넓혀보세요.</div>';
+      res.sort((a, b) => {
+        if (sortBy === 'TRADING_VALUE') return getComparableKrwValue(b.ticker, b.tradingValue) - getComparableKrwValue(a.ticker, a.tradingValue);
+        if (sortBy === 'FPER_ASC') return (a.forwardPe > 0 ? a.forwardPe : 99999) - (b.forwardPe > 0 ? b.forwardPe : 99999);
+        if (sortBy === 'PER_ASC') return (a.per > 0 ? a.per : 99999) - (b.per > 0 ? b.per : 99999);
+        if (sortBy === 'ROE_DESC') return b.roe - a.roe;
+        if (sortBy === 'OPM_DESC') return (b.opMargin ?? -999) - (a.opMargin ?? -999);
+        if (sortBy === 'DIV_DESC') return b.divYield - a.divYield;
+        if (sortBy === 'DD52_ASC') return a.drawdown52 - b.drawdown52;
+        if (sortBy === 'RSI_ASC') return a.rsiD - b.rsiD;
+        return 0;
+      });
+
+      if (cntEl) cntEl.textContent = `조건 일치 ${res.length}종목 (상위 ${Math.min(60, res.length)}개 표시)`;
+      grid.innerHTML = res.slice(0, 60).map(buildStockCardHtml).join('');
     }
 
-    function renderWatchlist() {
-      const grid = document.getElementById('watchlist-stock-grid');
-      const badge = document.getElementById('watchlist-count-badge');
-      if (!grid) return;
-      applyGridColClasses(grid);
-      const list = analyzedStocks.filter(s => favorites.includes(s.ticker));
-      if (badge) badge.textContent = `${list.length}종목 보유중`;
-      grid.innerHTML = list.length
-        ? list.map(buildStockCardHtml).join('')
-        : '<div class="col-span-full p-8 text-center text-xs text-slate-400 rounded-2xl bg-slate-900/60 border border-slate-800">아직 등록된 관심주식이 없습니다. 종목 옆 별표(☆)를 눌러 추가하세요.</div>';
-    }
-
-    // ==================== 9. STOCK DETAIL, CHARTS, MULTI-FACTOR & VOLUME PROFILE ====================
+    // ==================== 8. STOCK DETAIL VIEW & INTERACTIVE CHARTS ====================
     function toggleSectionCollapse(scope, secKey) {
-      if (!collapsedSections[scope]) collapsedSections[scope] = {};
-      collapsedSections[scope][secKey] = !collapsedSections[scope][secKey];
+      collapsedSections[scope] = collapsedSections[scope] || {};
+      const next = !collapsedSections[scope][secKey];
+      collapsedSections[scope][secKey] = next;
       const body = document.getElementById(`collapse-body-${scope}-${secKey}`);
       const icon = document.getElementById(`collapse-icon-${scope}-${secKey}`);
-      const isClosed = !!collapsedSections[scope][secKey];
-      if (body) body.classList.toggle('hidden', isClosed);
-      if (icon) icon.textContent = isClosed ? '▼' : '▲';
-      if (!isClosed && scope === 'detail') {
+      if (body) body.classList.toggle('hidden', next);
+      if (icon) icon.textContent = next ? '▼' : '▲';
+      if (!next && scope === 'detail') {
         if (secKey === 'chart') renderCharts();
         if (secKey === 'factors') renderFactorHistoryChart();
       }
     }
 
-    function openStockDetail(ticker) {
-      const s = analyzedStocks.find(x => x.ticker === ticker);
+    function openStockDetail(tk) {
+      const s = analyzedStocks.find(x => x.ticker === tk);
       if (!s) {
-        showToast(`${ticker} 종목은 현재 DB에 등록되어 있지 않습니다.`);
+        showToast(`DB에 등록되지 않은 종목(${tk})입니다.`);
         return;
       }
-
-      currentTicker = ticker;
-      zoomLevel = 1.0;
+      currentTicker = tk;
       panOffset = 0;
       hoverIdx = -1;
       factorHoverSlot = -1;
       activeDrawTool = 'NONE';
       pendingFibStartPrice = null;
       pendingTrendStart = null;
+
       switchTab('DETAIL');
 
-      document.getElementById('detail-fav-btn').textContent = favorites.includes(ticker) ? '★' : '☆';
+      const isFav = favorites.includes(tk);
+      const favBtn = document.getElementById('detail-fav-btn');
+      if (favBtn) {
+        favBtn.textContent = isFav ? '★' : '☆';
+        favBtn.classList.toggle('text-amber-400', isFav);
+      }
       document.getElementById('detail-stock-name').textContent = s.name;
       document.getElementById('detail-stock-ticker').textContent = s.ticker;
-      document.getElementById('detail-stock-market').textContent = s.market;
+      document.getElementById('detail-stock-market').textContent = s.market === 'KR' ? '🇰🇷 KRX' : '🇺🇸 US';
       document.getElementById('detail-stock-price').textContent = formatPrice(s.ticker, s.price);
       const chgEl = document.getElementById('detail-stock-change');
       chgEl.textContent = `${s.dayPct >= 0 ? '+' : ''}${s.dayPct.toFixed(2)}%`;
       chgEl.className = `text-xs font-extrabold ${s.dayPct >= 0 ? 'text-rose-400' : 'text-sky-400'}`;
       document.getElementById('detail-stock-date').textContent = `기준일 ${s.lastDate}`;
-
-      const extBar = document.getElementById('detail-extended-hours-bar');
-      if (extBar) extBar.classList.add('hidden');
-
-      const extSel = document.getElementById('trend-extend-select');
-      if (extSel) extSel.value = trendExtendMode;
+      document.getElementById('detail-extended-hours-bar')?.classList.add('hidden');
 
       renderAnalystTargetGauge(s);
-      renderCurrentValuationTable(s);
-      renderFactorButtons();
-      renderFactorHistoryChart();
-      renderBuybackTable(s);
       renderProfitLossAndCurrentTable(s);
-
-      requestAnimationFrame(() => {
-        renderCharts();
-        renderFactorHistoryChart();
-      });
-
+      renderFactorToggleButtons();
+      renderFactorHistoryChart();
+      renderBuybackBox(s);
+      renderCharts();
       fetchStockDetailRealtime(false);
     }
 
+    function setTimeframe(tf) {
+      currentTimeframe = tf;
+      panOffset = 0;
+      ['D', 'W', 'M'].forEach(k => {
+        const b = document.getElementById(`tf-btn-${k}`);
+        if (!b) return;
+        b.className = k === tf
+          ? 'px-2.5 py-1 rounded-lg text-xs font-extrabold bg-blue-600 text-white'
+          : 'px-2.5 py-1 rounded-lg text-xs font-extrabold text-slate-400 hover:text-white';
+      });
+      renderCharts();
+    }
+
+    function adjustZoom(mult) {
+      zoomLevel = Math.max(0.35, Math.min(4.5, zoomLevel * mult));
+      renderCharts();
+    }
+
+    function toggleDrawTool(tool) {
+      activeDrawTool = activeDrawTool === tool ? 'NONE' : tool;
+      pendingFibStartPrice = null;
+      pendingTrendStart = null;
+      ['HLINE', 'TREND', 'FIB'].forEach(t => {
+        const btn = document.getElementById(`tool-${t}`);
+        if (!btn) return;
+        const on = activeDrawTool === t;
+        btn.classList.toggle('bg-blue-600', on);
+        btn.classList.toggle('text-white', on);
+      });
+      if (activeDrawTool !== 'NONE') {
+        showToast('차트 위 원하는 가격/시점을 터치하거나 클릭하세요.');
+      }
+    }
+
+    function clearCurrentDrawings() {
+      if (!currentTicker) return;
+      delete savedChartDrawings[currentTicker];
+      localStorage.setItem('sutock_drawings', JSON.stringify(savedChartDrawings));
+      renderCharts();
+      showToast('작도선이 초기화되었습니다.');
+    }
+
+    function toggleSubCharts() {
+      const volOn = document.getElementById('sub-vol-chk')?.checked;
+      const rsiOn = document.getElementById('sub-rsi-chk')?.checked;
+      document.getElementById('volume-sub-wrap')?.classList.toggle('hidden', !volOn);
+      document.getElementById('rsi-sub-wrap')?.classList.toggle('hidden', !rsiOn);
+      renderCharts();
+    }
+
+    function renderCharts() {
+      const s = analyzedStocks.find(x => x.ticker === currentTicker);
+      const canvas = document.getElementById('main-candle-canvas');
+      if (!s || !canvas) return;
+
+      const ind = getCachedChartIndicators(s, currentTimeframe);
+      const bars = ind.bars;
+      if (!bars.length) return;
+
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      const W = Math.max(300, Math.floor(rect.width || 640));
+      const H = uiPrefs.candleHeight || 330;
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      canvas.style.height = H + 'px';
+
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, W, H);
+
+      const projTargetOn = !!document.getElementById('target-proj-chk')?.checked;
+      const baseVisible = Math.max(24, Math.min(bars.length, Math.round(95 / zoomLevel)));
+      const endIdx = Math.max(1, bars.length - panOffset);
+      const startIdx = Math.max(0, endIdx - baseVisible);
+      const slice = bars.slice(startIdx, endIdx);
+      const rightPadSlots = projTargetOn ? Math.max(8, Math.round(slice.length * 0.18)) : 2;
+      const totalSlots = slice.length + rightPadSlots;
+
+      const padL = 10, padR = 64, padT = 16, padB = 22;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+
+      let minP = Infinity, maxP = -Infinity;
+      slice.forEach(b => {
+        if (b[3] < minP) minP = b[3];
+        if (b[2] > maxP) maxP = b[2];
+      });
+
+      const rep = savedReports[s.ticker] || {};
+      [rep.target, rep.stop, rep.buy1, rep.buy2].forEach(v => {
+        if (v > 0 && v < maxP * 1.6 && v > minP * 0.4) {
+          minP = Math.min(minP, v);
+          maxP = Math.max(maxP, v);
+        }
+      });
+      if (projTargetOn && s.target && s.target.mean > 0) {
+        maxP = Math.max(maxP, s.target.high || s.target.mean);
+        minP = Math.min(minP, s.target.low || s.target.mean);
+      }
+
+      if (!isFinite(minP) || !isFinite(maxP) || maxP <= minP) {
+        minP = s.price * 0.9;
+        maxP = s.price * 1.1;
+      }
+      const margin = (maxP - minP) * 0.08;
+      minP -= margin;
+      maxP += margin;
+
+      const priceToY = p => padT + ((maxP - p) / (maxP - minP)) * plotH;
+      const slotToX = slot => padL + ((slot + 0.5) / totalSlots) * plotW;
+      lastChartGeom = { padL, padR, padT, padB, plotW, plotH, minP, maxP, startIdx, endIdx, totalSlots, bars };
+
+      // Grid & Right Price Axis
+      ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
+      ctx.lineWidth = 1;
+      ctx.font = '600 10px Inter, sans-serif';
+      ctx.fillStyle = '#94a3b8';
+      for (let g = 0; g <= 4; g++) {
+        const val = minP + ((maxP - minP) * g) / 4;
+        const y = priceToY(val);
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(W - padR, y);
+        ctx.stroke();
+        const lbl = isKoreanTicker(s.ticker) ? Math.round(val).toLocaleString() : val.toFixed(2);
+        ctx.fillText(lbl, W - padR + 5, y + 3);
+      }
+
+      // X-Axis Date Labels
+      const tickCount = Math.min(5, slice.length);
+      for (let t = 0; t < tickCount; t++) {
+        const i = Math.floor((t * (slice.length - 1)) / Math.max(1, tickCount - 1));
+        const x = slotToX(i);
+        ctx.fillStyle = '#64748b';
+        ctx.fillText(String(slice[i][0]).slice(2, 10), Math.max(padL, x - 22), H - 6);
+      }
+
+      // Candlesticks
+      const candleW = Math.max(2, (plotW / totalSlots) * 0.66);
+      slice.forEach((b, i) => {
+        const x = slotToX(i);
+        const o = Number(b[1]), h = Number(b[2]), l = Number(b[3]), c = Number(b[4]);
+        const isUp = c >= o;
+        const col = isUp ? '#f43f5e' : '#38bdf8';
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(x, priceToY(h));
+        ctx.lineTo(x, priceToY(l));
+        ctx.stroke();
+
+        const yTop = priceToY(Math.max(o, c));
+        const yBot = priceToY(Math.min(o, c));
+        ctx.fillStyle = col;
+        ctx.fillRect(x - candleW / 2, yTop, candleW, Math.max(1.5, yBot - yTop));
+      });
+
+      // Moving Averages
+      const maConfigs = [
+        { id: 'ma-chk-5', arr: ind.ma5, col: '#34d399' },
+        { id: 'ma-chk-10', arr: ind.ma10, col: '#22d3ee' },
+        { id: 'ma-chk-20', arr: ind.ma20, col: '#fbbf24' },
+        { id: 'ma-chk-200', arr: ind.ma200, col: '#fb7185' }
+      ];
+      maConfigs.forEach(mc => {
+        if (!document.getElementById(mc.id)?.checked) return;
+        ctx.strokeStyle = mc.col;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i < slice.length; i++) {
+          const val = mc.arr[startIdx + i];
+          if (val === null) continue;
+          const x = slotToX(i);
+          const y = priceToY(val);
+          if (!started) { ctx.moveTo(x, y); started = true; }
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      });
+
+      // Report Target / Stop / Buy Lines
+      const drawLevelLine = (price, color, label) => {
+        if (!price || price <= 0) return;
+        const y = priceToY(price);
+        if (y < padT || y > padT + plotH) return;
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(W - padR, y);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.font = '700 10px Noto Sans KR, sans-serif';
+        ctx.fillText(`${label} ${formatPrice(s.ticker, price)}`, padL + 6, y - 4);
+        ctx.restore();
+      };
+      drawLevelLine(rep.target, '#f43f5e', '목표가');
+      drawLevelLine(rep.stop, '#38bdf8', '손절가');
+      drawLevelLine(rep.buy1, '#34d399', '1차매수');
+      drawLevelLine(rep.buy2, '#fbbf24', '2차매수');
+
+      // Optional Analyst Target Extension Fan
+      if (projTargetOn && s.target && s.target.mean > 0 && slice.length) {
+        const lastIdx = slice.length - 1;
+        const x0 = slotToX(lastIdx);
+        const y0 = priceToY(Number(slice[lastIdx][4]));
+        const x1 = slotToX(totalSlots - 1);
+        const scenarios = [
+          { lbl: 'Bull', p: s.target.high, col: '#f43f5e' },
+          { lbl: 'Avg', p: s.target.mean, col: '#fbbf24' },
+          { lbl: 'Bear', p: s.target.low, col: '#38bdf8' }
+        ];
+        scenarios.forEach(sc => {
+          if (!sc.p || sc.p <= 0) return;
+          const y1 = priceToY(sc.p);
+          ctx.save();
+          ctx.setLineDash([4, 4]);
+          ctx.strokeStyle = sc.col;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x1, y1);
+          ctx.stroke();
+          ctx.fillStyle = sc.col;
+          ctx.font = '700 10px Inter, sans-serif';
+          ctx.fillText(`${sc.lbl} ${formatPrice(s.ticker, sc.p)}`, Math.min(W - padR - 70, x1 - 48), y1 - 4);
+          ctx.restore();
+        });
+      }
+
+      // User Saved Drawings (Date-Anchored Trendlines, HLines, Fibs)
+      const drawings = savedChartDrawings[s.ticker] || [];
+      drawings.forEach(d => {
+        if (d.type === 'HLINE') {
+          drawLevelLine(d.price, '#a78bfa', '지지·저항');
+        } else if (d.type === 'TREND') {
+          const b1 = resolveDateToBarIdx(bars, d.date1);
+          const b2 = resolveDateToBarIdx(bars, d.date2);
+          if (b1 >= 0 && b2 >= 0 && b1 !== b2) {
+            let x1 = slotToX(b1 - startIdx);
+            let y1 = priceToY(d.p1);
+            let x2 = slotToX(b2 - startIdx);
+            let y2 = priceToY(d.p2);
+            const slope = (y2 - y1) / (x2 - x1);
+            if (trendExtendMode === 'RIGHT' || trendExtendMode === 'BOTH') {
+              const rx = W - padR;
+              y2 = y1 + slope * (rx - x1);
+              x2 = rx;
+            }
+            if (trendExtendMode === 'BOTH') {
+              const lx = padL;
+              y1 = y2 + slope * (lx - x2);
+              x1 = lx;
+            }
+            ctx.strokeStyle = '#facc15';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+          }
+        } else if (d.type === 'FIB') {
+          const hi = Math.max(d.p1, d.p2);
+          const lo = Math.min(d.p1, d.p2);
+          [0, 0.382, 0.5, 0.618, 1].forEach(r => {
+            const fp = hi - (hi - lo) * r;
+            drawLevelLine(fp, '#818cf8', `Fib ${(r * 100).toFixed(1)}%`);
+          });
+        }
+      });
+
+      // Hover Crosshair
+      if (hoverIdx >= 0 && hoverIdx < slice.length) {
+        const hx = slotToX(hoverIdx);
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.6)';
+        ctx.beginPath();
+        ctx.moveTo(hx, padT);
+        ctx.lineTo(hx, padT + plotH);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (document.getElementById('sub-vol-chk')?.checked) {
+        renderVolumeSubChart(bars, startIdx, endIdx, totalSlots, padL, padR);
+      }
+      if (document.getElementById('sub-rsi-chk')?.checked) {
+        renderRsiSubChart(ind.rsi, startIdx, endIdx, totalSlots, padL, padR);
+      }
+    }
+
+    function renderVolumeSubChart(bars, startIdx, endIdx, totalSlots, padL, padR) {
+      const canvas = document.getElementById('volume-sub-canvas');
+      if (!canvas) return;
+      const slice = bars.slice(startIdx, endIdx);
+      if (!slice.length) return;
+      const dpr = window.devicePixelRatio || 1;
+      const W = Math.max(300, Math.floor(canvas.getBoundingClientRect().width || 640));
+      const H = 68;
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      canvas.style.height = H + 'px';
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const plotW = W - padL - padR;
+      const maxVol = Math.max(...slice.map(b => Number(b[5] || 0)), 1);
+      const bw = Math.max(2, (plotW / totalSlots) * 0.65);
+
+      slice.forEach((b, i) => {
+        const x = padL + ((i + 0.5) / totalSlots) * plotW;
+        const h = Number(b[2]), l = Number(b[3]), c = Number(b[4]), v = Number(b[5] || 0);
+        const buyRatio = h > l ? Math.max(0, Math.min(1, (c - l) / (h - l))) : 0.5;
+        const totH = (v / maxVol) * (H - 8);
+        const buyH = totH * buyRatio;
+        const sellH = totH - buyH;
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.8)';
+        ctx.fillRect(x - bw / 2, H - buyH - 2, bw, buyH);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.75)';
+        ctx.fillRect(x - bw / 2, H - totH - 2, bw, sellH);
+      });
+    }
+
+    function renderRsiSubChart(rsiSeries, startIdx, endIdx, totalSlots, padL, padR) {
+      const canvas = document.getElementById('rsi-sub-canvas');
+      if (!canvas) return;
+      const slice = rsiSeries.slice(startIdx, endIdx);
+      if (!slice.length) return;
+      const dpr = window.devicePixelRatio || 1;
+      const W = Math.max(300, Math.floor(canvas.getBoundingClientRect().width || 640));
+      const H = 72;
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      canvas.style.height = H + 'px';
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const plotW = W - padL - padR;
+      const rsiToY = r => 6 + ((100 - r) / 100) * (H - 12);
+
+      [70, 30].forEach(lv => {
+        const y = rsiToY(lv);
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = lv === 70 ? 'rgba(244, 63, 94, 0.45)' : 'rgba(56, 189, 248, 0.45)';
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(W - padR, y);
+        ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '600 9px Inter, sans-serif';
+        ctx.fillText(String(lv), W - padR + 5, y + 3);
+      });
+
+      ctx.strokeStyle = '#c084fc';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      slice.forEach((r, i) => {
+        const x = padL + ((i + 0.5) / totalSlots) * plotW;
+        const y = rsiToY(r);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    function updateFloatingPopup(clientX) {
+      const canvas = document.getElementById('main-candle-canvas');
+      const popup = document.getElementById('floating-ohlcv-popup');
+      const s = analyzedStocks.find(x => x.ticker === currentTicker);
+      if (!canvas || !popup || !s || !lastChartGeom) return;
+
+      const rect = canvas.getBoundingClientRect();
+      const relX = clientX - rect.left - lastChartGeom.padL;
+      const slot = Math.floor((relX / lastChartGeom.plotW) * lastChartGeom.totalSlots);
+      const visLen = lastChartGeom.endIdx - lastChartGeom.startIdx;
+      if (slot < 0 || slot >= visLen) {
+        hoverIdx = -1;
+        popup.classList.add('hidden');
+        renderCharts();
+        return;
+      }
+
+      hoverIdx = slot;
+      const bar = lastChartGeom.bars[lastChartGeom.startIdx + slot];
+      const prevBar = lastChartGeom.bars[Math.max(0, lastChartGeom.startIdx + slot - 1)];
+      const o = Number(bar[1]), h = Number(bar[2]), l = Number(bar[3]), c = Number(bar[4]), v = Number(bar[5] || 0);
+      const pc = Number(prevBar[4] || o);
+      const pct = pc > 0 ? ((c - pc) / pc) * 100 : 0;
+      const buyPct = h > l ? Math.round(((c - l) / (h - l)) * 100) : 50;
+
+      document.getElementById('fp-date').textContent = bar[0];
+      const pctEl = document.getElementById('fp-pct');
+      pctEl.textContent = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+      pctEl.className = `font-extrabold ${pct >= 0 ? 'text-rose-400' : 'text-sky-400'}`;
+      document.getElementById('fp-open').textContent = formatPrice(s.ticker, o);
+      document.getElementById('fp-high').textContent = formatPrice(s.ticker, h);
+      document.getElementById('fp-low').textContent = formatPrice(s.ticker, l);
+      document.getElementById('fp-close').textContent = formatPrice(s.ticker, c);
+      document.getElementById('fp-extra').textContent = `거래량 ${v.toLocaleString()} · 추정 매수압력 ${buyPct}% / 매도압력 ${100 - buyPct}%`;
+
+      popup.classList.remove('hidden');
+      renderCharts();
+    }
+
+    function handleChartPointAction(clientX, clientY) {
+      const canvas = document.getElementById('main-candle-canvas');
+      const s = analyzedStocks.find(x => x.ticker === currentTicker);
+      if (!canvas || !s || !lastChartGeom) return;
+
+      const rect = canvas.getBoundingClientRect();
+      const relX = clientX - rect.left - lastChartGeom.padL;
+      const relY = clientY - rect.top - lastChartGeom.padT;
+      const slot = Math.max(0, Math.min(lastChartGeom.endIdx - lastChartGeom.startIdx - 1, Math.floor((relX / lastChartGeom.plotW) * lastChartGeom.totalSlots)));
+      const bar = lastChartGeom.bars[lastChartGeom.startIdx + slot];
+      const price = lastChartGeom.maxP - (relY / lastChartGeom.plotH) * (lastChartGeom.maxP - lastChartGeom.minP);
+      if (!isFinite(price) || price <= 0) return;
+
+      savedChartDrawings[s.ticker] = savedChartDrawings[s.ticker] || [];
+      if (activeDrawTool === 'HLINE') {
+        savedChartDrawings[s.ticker].push({ type: 'HLINE', price });
+        localStorage.setItem('sutock_drawings', JSON.stringify(savedChartDrawings));
+        toggleDrawTool('NONE');
+        renderCharts();
+        showToast('수평 지지·저항선이 추가되었습니다.');
+      } else if (activeDrawTool === 'TREND') {
+        if (!pendingTrendStart) {
+          pendingTrendStart = { date1: bar[0], p1: price };
+          showToast('추세선 끝점을 한 번 더 터치/클릭하세요.');
+        } else {
+          savedChartDrawings[s.ticker].push({ type: 'TREND', date1: pendingTrendStart.date1, p1: pendingTrendStart.p1, date2: bar[0], p2: price });
+          localStorage.setItem('sutock_drawings', JSON.stringify(savedChartDrawings));
+          pendingTrendStart = null;
+          toggleDrawTool('NONE');
+          renderCharts();
+          showToast('날짜 고정 대각선 추세선이 저장되었습니다.');
+        }
+      } else if (activeDrawTool === 'FIB') {
+        if (pendingFibStartPrice === null) {
+          pendingFibStartPrice = price;
+          showToast('피보나치 저점/고점 반대편을 터치하세요.');
+        } else {
+          savedChartDrawings[s.ticker].push({ type: 'FIB', p1: pendingFibStartPrice, p2: price });
+          localStorage.setItem('sutock_drawings', JSON.stringify(savedChartDrawings));
+          pendingFibStartPrice = null;
+          toggleDrawTool('NONE');
+          renderCharts();
+          showToast('피보나치 되돌림선이 추가되었습니다.');
+        }
+      }
+    }
+
+    // ==================== 9. TARGET GAUGE, VALUATION, VOLUME PROFILE & MULTI-FACTOR ====================
     function renderAnalystTargetGauge(s) {
       const box = document.getElementById('detail-target-gauge-box');
       if (!box) return;
       const t = s.target;
-      if (!t || !t.mean || Number(t.mean) <= 0) {
-        box.innerHTML = `<div class="text-xs text-slate-400 py-2">해당 종목은 공식 애널리스트 컨센서스 목표주가 데이터가 제공되지 않습니다.</div>`;
+      if (!t || !t.mean || t.mean <= 0) {
+        box.innerHTML = `<div class="text-xs text-slate-400">애널리스트 공식 목표주가 컨센서스 데이터가 없는 종목입니다 (N/A).</div>`;
         return;
       }
-
-      const mean = Number(t.mean);
-      const low = Number(t.low || mean);
-      const high = Number(t.high || mean);
-      const upside = s.price > 0 ? ((mean - s.price) / s.price) * 100 : 0;
+      const low = t.low || t.mean * 0.85;
+      const high = t.high || t.mean * 1.15;
       const span = Math.max(0.01, high - low);
-      const curPos = high > low ? Math.max(4, Math.min(96, ((s.price - low) / span) * 100)) : 50;
+      const curPos = Math.max(2, Math.min(98, ((s.price - low) / span) * 100));
+      const upside = s.price > 0 ? ((t.mean - s.price) / s.price) * 100 : 0;
 
       box.innerHTML = `
-        <div class="space-y-2.5">
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <span class="text-xs font-bold text-slate-300">12개월 목표가 컨센서스 ${t.count ? `(${t.count}명 참여)` : ''}</span>
-            <span class="text-xs font-black ${upside >= 0 ? 'text-rose-400' : 'text-sky-400'}">Average 목표가 대비 ${upside >= 0 ? '+' : ''}${upside.toFixed(1)}%</span>
+        <div class="space-y-3">
+          <div class="flex items-center justify-between text-xs font-extrabold">
+            <span class="text-slate-300">참여 애널리스트 ${t.count || '-'}명 컨센서스</span>
+            <span class="${upside >= 0 ? 'text-rose-400' : 'text-sky-400'}">평균 목표가 대비 ${upside >= 0 ? '+' : ''}${upside.toFixed(1)}%</span>
           </div>
-          <div class="relative pt-5 pb-1">
-            <div style="left:${curPos}%" class="absolute top-0 -translate-x-1/2 px-2 py-0.5 rounded bg-white text-slate-950 text-[10px] font-black shadow">현재</div>
-            <div class="h-2.5 rounded-full bg-gradient-to-r from-sky-400 via-emerald-400 to-rose-500 relative">
-              <div style="left:${curPos}%" class="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-4 h-4 rounded-full bg-amber-300 border-2 border-slate-950 shadow"></div>
-            </div>
+          <div class="relative h-3 rounded-full bg-gradient-to-r from-sky-500 via-emerald-400 to-rose-500 my-4">
+            <div style="left:${curPos}%" class="absolute -top-1.5 -translate-x-1/2 w-6 h-6 rounded-full bg-amber-300 border-2 border-slate-950 shadow-lg flex items-center justify-center text-[9px] font-black text-slate-950">현</div>
           </div>
-          <div class="grid grid-cols-3 text-xs pt-0.5">
-            <div><span class="text-slate-400 font-bold block">Bear (최저)</span><strong class="text-sky-400 font-black">${t.low ? formatPrice(s.ticker, low) : 'N/A'}</strong></div>
-            <div class="text-center"><span class="text-slate-400 font-bold block">Average (평균)</span><strong class="text-amber-300 font-black">${formatPrice(s.ticker, mean)}</strong></div>
-            <div class="text-right"><span class="text-slate-400 font-bold block">Bull (최고)</span><strong class="text-rose-400 font-black">${t.high ? formatPrice(s.ticker, high) : 'N/A'}</strong></div>
+          <div class="grid grid-cols-3 gap-2 text-center text-xs">
+            <div class="p-2 rounded-xl bg-slate-950 border border-slate-800"><div class="text-[10px] text-sky-400 font-bold">Bear (최저)</div><div class="font-black text-white mt-0.5">${formatPrice(s.ticker, low)}</div></div>
+            <div class="p-2 rounded-xl bg-slate-950 border border-amber-500/40"><div class="text-[10px] text-amber-300 font-bold">Average (평균)</div><div class="font-black text-white mt-0.5">${formatPrice(s.ticker, t.mean)}</div></div>
+            <div class="p-2 rounded-xl bg-slate-950 border border-slate-800"><div class="text-[10px] text-rose-400 font-bold">Bull (최고)</div><div class="font-black text-white mt-0.5">${formatPrice(s.ticker, high)}</div></div>
           </div>
         </div>
       `;
     }
 
-    function renderCurrentValuationTable(s) {
-      const box = document.getElementById('detail-current-val-table');
-      if (!box) return;
-      const items = [
-        { k: '현재 PER', v: s.per > 0 ? s.per.toFixed(1) + 'x' : 'N/A', c: 'text-blue-300' },
-        { k: 'Forward PER', v: s.forwardPe > 0 ? s.forwardPe.toFixed(1) + 'x' : 'N/A', c: 'text-indigo-300' },
-        { k: 'PSR', v: s.psr > 0 ? s.psr.toFixed(2) + 'x' : 'N/A', c: 'text-purple-300' },
-        { k: 'ROE', v: s.roe !== 0 ? s.roe.toFixed(1) + '%' : 'N/A', c: 'text-emerald-300' },
-        { k: 'PBR', v: s.pbr > 0 ? s.pbr.toFixed(2) + 'x' : 'N/A', c: 'text-amber-300' },
-        { k: '시가총액', v: formatAmountCompact(s.ticker, s.marcap, !isKoreanTicker(s.ticker)), c: 'text-white' },
-        { k: '배당률', v: s.divYield > 0 ? s.divYield.toFixed(2) + '%' : '0.00%', c: 'text-rose-300' }
-      ];
-      box.innerHTML = `
-        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
-          ${items.map(it => `
-            <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800/90">
-              <div class="text-[11px] font-bold text-slate-400">${it.k}</div>
-              <div class="font-black ${it.c} mt-0.5 truncate">${it.v}</div>
-            </div>
-          `).join('')}
+    function renderProfitLossAndCurrentTable(s) {
+      const valBox = document.getElementById('detail-current-val-table');
+      const plBox = document.getElementById('detail-profit-loss-box');
+
+      if (valBox) {
+        const items = [
+          ['PER', s.per > 0 ? `${s.per.toFixed(1)}x` : 'N/A'],
+          ['Forward PER', s.forwardPe > 0 ? `${s.forwardPe.toFixed(1)}x` : 'N/A'],
+          ['PBR', s.pbr > 0 ? `${s.pbr.toFixed(2)}x` : 'N/A'],
+          ['PSR', s.psr > 0 ? `${s.psr.toFixed(2)}x` : 'N/A'],
+          ['ROE', s.roe !== 0 ? `${s.roe.toFixed(1)}%` : 'N/A'],
+          ['영업이익률', s.opMargin !== null ? `${s.opMargin.toFixed(1)}%` : 'N/A'],
+          ['부채비율', s.debtRatio !== null ? `${s.debtRatio.toFixed(1)}%` : 'N/A'],
+          ['배당수익률', `${s.divYield.toFixed(2)}%`]
+        ];
+        valBox.innerHTML = `
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            ${items.map(([k, v]) => `
+              <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
+                <span class="text-slate-400 font-bold">${k}</span>
+                <strong class="text-white font-black">${v}</strong>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      }
+
+      if (!plBox) return;
+      const rep = savedReports[s.ticker] || {};
+      const targetP = rep.target > 0 ? rep.target : (s.target?.mean || 0);
+      const stopP = rep.stop > 0 ? rep.stop : s.low52;
+      const gainPct = (s.price > 0 && targetP > 0) ? ((targetP - s.price) / s.price) * 100 : null;
+      const lossPct = (s.price > 0 && stopP > 0) ? ((stopP - s.price) / s.price) * 100 : null;
+
+      let rrBadge = `<span class="text-slate-400">목표가/손절가 미설정</span>`;
+      if (gainPct !== null && lossPct !== null) {
+        if (gainPct <= 0) {
+          rrBadge = `<span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-extrabold">⚠️ 목표가 초과 (${gainPct.toFixed(1)}%)</span>`;
+        } else if (lossPct >= 0) {
+          rrBadge = `<span class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-extrabold">⚠️ 손절가 상회/이탈 확인</span>`;
+        } else {
+          const rr = (gainPct / Math.abs(lossPct)).toFixed(2);
+          rrBadge = `<span class="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-black">손익비 1 : ${rr}</span>`;
+        }
+      }
+
+      // Compute 1-year (252 trading days) real Volume Profile
+      const s252 = (s.candles || []).slice(-252);
+      if (!s252.length) {
+        plBox.innerHTML = `<div class="text-xs text-slate-400">1년 매물대 계산을 위한 일봉 데이터가 부족합니다.</div>`;
+        return;
+      }
+      const lo = Math.min(...s252.map(c => Number(c[3])));
+      const hi = Math.max(...s252.map(c => Number(c[2])));
+      const bins = 14;
+      const step = Math.max(0.0001, (hi - lo) / bins);
+      const volBins = new Array(bins).fill(0);
+      let pvSum = 0, vSum = 0;
+
+      s252.forEach(c => {
+        const typ = (Number(c[2]) + Number(c[3]) + Number(c[4])) / 3;
+        const vol = Number(c[5] || 0);
+        pvSum += typ * vol;
+        vSum += vol;
+        const idx = Math.min(bins - 1, Math.max(0, Math.floor((typ - lo) / step)));
+        volBins[idx] += vol;
+      });
+      const vwap1Y = vSum > 0 ? pvSum / vSum : s.price;
+      const maxBinVol = Math.max(...volBins, 1);
+
+      plBox.innerHTML = `
+        <div class="flex items-center justify-between flex-wrap gap-2 text-xs">
+          <div class="font-bold text-slate-300">1년 평균 매입단가(VWAP): <strong class="text-amber-300">${formatPrice(s.ticker, vwap1Y)}</strong></div>
+          <div>${rrBadge}</div>
+        </div>
+        <div class="grid grid-cols-14 gap-1 items-end h-28 p-2.5 rounded-xl bg-slate-950 border border-slate-800" style="display:grid; grid-template-columns:repeat(${bins}, minmax(0, 1fr));">
+          ${volBins.map((bv, i) => {
+            const binMid = lo + (i + 0.5) * step;
+            const isLossZone = binMid > s.price;
+            const dots = Math.max(1, Math.round((bv / maxBinVol) * 8));
+            return `
+              <div class="flex flex-col items-center justify-end h-full gap-0.5" title="${formatPrice(s.ticker, binMid)} 구간 거래량 비중 ${Math.round((bv / maxBinVol) * 100)}%">
+                ${Array.from({ length: dots }).map(() => `<span class="w-2 h-2 rounded-full ${isLossZone ? 'bg-sky-400' : 'bg-rose-400'}"></span>`).join('')}
+              </div>
+            `;
+          }).join('')}
+        </div>
+        <div class="grid grid-cols-3 gap-2 text-center text-xs font-extrabold">
+          <div class="p-2 rounded-xl bg-sky-950/30 border border-sky-500/30 text-sky-300">손실·저항 구간 (${formatPrice(s.ticker, stopP)})</div>
+          <div class="p-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-200">현재가 ${formatPrice(s.ticker, s.price)}</div>
+          <div class="p-2 rounded-xl bg-rose-950/30 border border-rose-500/30 text-rose-300">목표·이익 구간 (${formatPrice(s.ticker, targetP)})</div>
         </div>
       `;
     }
 
-    // ==================== 9B. MULTI-FACTOR HISTORY OVERLAY (60-MONTH TIMELINE) ====================
     function setFactorPeriodMode(mode) {
       factorPeriodMode = mode;
-      factorHoverSlot = -1;
       ['ANNUAL', 'QUARTERLY'].forEach(m => {
-        const b = document.getElementById('fp-mode-' + m);
+        const b = document.getElementById(`fp-mode-${m}`);
         if (!b) return;
-        const act = m === mode;
-        b.className = `px-3 py-1 rounded-lg text-xs font-extrabold ${act ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'}`;
+        b.className = m === mode
+          ? 'px-3 py-1 rounded-lg text-xs font-extrabold bg-emerald-600 text-white'
+          : 'px-3 py-1 rounded-lg text-xs font-extrabold text-slate-400 hover:text-white';
       });
       renderFactorHistoryChart();
     }
@@ -2037,252 +2558,146 @@
       if (idx >= 0) {
         if (activeFactorMetrics.length > 1) activeFactorMetrics.splice(idx, 1);
       } else {
+        if (activeFactorMetrics.length >= 3) activeFactorMetrics.shift();
         activeFactorMetrics.push(key);
       }
-      renderFactorButtons();
+      renderFactorToggleButtons();
       renderFactorHistoryChart();
     }
 
-    function renderFactorButtons() {
-      const box = document.getElementById('factor-toggle-buttons');
-      if (!box) return;
-      box.innerHTML = FACTOR_META.map(m => {
-        const act = activeFactorMetrics.includes(m.key);
-        return `
-          <button type="button" onclick="toggleFactorMetric('${m.key}')" style="${act ? `border-color:${m.color}; color:${m.color}; background:rgba(15,23,42,0.95)` : ''}" class="px-2.5 py-1 rounded-xl border ${act ? 'font-black shadow' : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200 font-bold'} text-xs transition">
-            ${act ? '✓ ' : ''}${m.label}
-          </button>
-        `;
+    function renderFactorToggleButtons() {
+      const wrap = document.getElementById('factor-toggle-buttons');
+      if (!wrap) return;
+      wrap.innerHTML = FACTOR_META.map(m => {
+        const on = activeFactorMetrics.includes(m.key);
+        return `<button type="button" onclick="toggleFactorMetric('${m.key}')" style="${on ? `border-color:${m.color}; color:${m.color};` : ''}" class="px-2.5 py-1 rounded-lg text-xs font-extrabold border ${on ? 'bg-slate-950' : 'bg-slate-800/70 border-slate-700 text-slate-400'}">${on ? '✓ ' : ''}${m.label}</button>`;
       }).join('');
     }
 
-    function buildCanonical60MonthTimeline(s) {
-      const now = new Date();
-      const endY = now.getUTCFullYear();
-      const endM = now.getUTCMonth();
-      const priceMap = new Map();
-      (s.monthlyPrices || []).forEach(([ym, p]) => {
-        if (ym && Number(p) > 0) priceMap.set(String(ym).slice(0, 7), Number(p));
-      });
-      (s.candles || []).forEach(c => {
-        const ym = String(c[0]).slice(0, 7);
-        const p = Number(c[4]);
-        if (ym && p > 0 && !priceMap.has(ym)) priceMap.set(ym, p);
-      });
-
-      const slots = [];
-      const ymToIdx = new Map();
-      let lastKnown = 0;
-      for (let offset = 59; offset >= 0; offset--) {
-        const d = new Date(Date.UTC(endY, endM - offset, 1));
-        const ym = d.toISOString().slice(0, 7);
-        const p = priceMap.get(ym) || lastKnown;
-        if (p > 0) lastKnown = p;
-        ymToIdx.set(ym, slots.length);
-        slots.push({ ym, price: p });
-      }
-      return { slots, ymToIdx };
-    }
-
-    function mapRowDateToTimelinePos(row, timeline, isQuarterly) {
-      if (!isQuarterly) {
-        const yr = Number(row.year || String(row.label || '').slice(0, 4));
-        if (!yr) return -1;
-        const targetYm = `${yr}-06`;
-        if (timeline.ymToIdx.has(targetYm)) return timeline.ymToIdx.get(targetYm);
-        for (let m = 1; m <= 12; m++) {
-          const cand = `${yr}-${String(m).padStart(2, '0')}`;
-          if (timeline.ymToIdx.has(cand)) return timeline.ymToIdx.get(cand);
-        }
-        return -1;
-      } else {
-        const lbl = String(row.label || '');
-        const mMatch = lbl.match(/^(\d{2,4})[.\-Q](\d)/i);
-        if (!mMatch) return -1;
-        let yr = Number(mMatch[1]);
-        if (yr < 100) yr += 2000;
-        const q = Number(mMatch[2]);
-        const midMonth = String(Math.min(12, Math.max(1, q * 3 - 1))).padStart(2, '0');
-        const targetYm = `${yr}-${midMonth}`;
-        if (timeline.ymToIdx.has(targetYm)) return timeline.ymToIdx.get(targetYm);
-        return -1;
-      }
-    }
-
     function renderFactorHistoryChart() {
-      const canvas = document.getElementById('factor-history-canvas');
-      const legendBar = document.getElementById('factor-legend-bar');
-      if (!canvas) return;
       const s = analyzedStocks.find(x => x.ticker === currentTicker);
-      if (!s) return;
-
-      const isQuarterly = factorPeriodMode === 'QUARTERLY';
-      const rawRows = isQuarterly
-        ? ((s.quarterlyHistory && s.quarterlyHistory.length) ? s.quarterlyHistory : [])
-        : ((s.history && s.history.length) ? s.history : []);
+      const canvas = document.getElementById('factor-history-canvas');
+      const legend = document.getElementById('factor-legend-bar');
+      if (!s || !canvas) return;
 
       const dpr = window.devicePixelRatio || 1;
-      const W = Math.max(300, canvas.parentElement.clientWidth - 16);
-      const H = Number(uiPrefs.factorHeight || 250);
+      const W = Math.max(300, Math.floor(canvas.getBoundingClientRect().width || 640));
+      const H = uiPrefs.factorHeight || 250;
       canvas.width = W * dpr;
       canvas.height = H * dpr;
       canvas.style.height = H + 'px';
       const ctx = canvas.getContext('2d');
       ctx.scale(dpr, dpr);
-      ctx.clearRect(0, 0, W, H);
 
-      const timeline = buildCanonical60MonthTimeline(s);
-      const totalSlots = timeline.slots.length;
-      const singleMode = activeFactorMetrics.length === 1;
-      const padL = singleMode ? 58 : 28;
-      const padR = 28, padT = 26, padB = 26;
+      const monthly = (s.monthlyPrices || []).slice(-60);
+      const slots = Math.max(12, monthly.length);
+      const padL = 48, padR = 24, padT = 22, padB = 24;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
-      const slotCenterX = pos => padL + ((pos + 0.5) / totalSlots) * plotW;
+      const slotToX = idx => padL + ((idx + 0.5) / slots) * plotW;
 
-      const validPrices = timeline.slots.map(x => x.price).filter(v => v > 0);
-      const maxP = validPrices.length ? Math.max(...validPrices) : 1;
-      const minP = validPrices.length ? Math.min(...validPrices) * 0.85 : 0;
-      const spanP = Math.max(0.01, maxP - minP);
-      const barW = Math.max(2, (plotW / totalSlots) * 0.62);
+      // Background 60-Month Price Bars
+      if (monthly.length) {
+        const maxM = Math.max(...monthly.map(m => Number(m[1] || 0)), 1);
+        const bw = Math.max(2, (plotW / slots) * 0.58);
+        monthly.forEach((m, i) => {
+          const x = slotToX(i);
+          const bh = (Number(m[1] || 0) / maxM) * (plotH * 0.85);
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+          ctx.fillRect(x - bw / 2, padT + plotH - bh, bw, bh);
+        });
+      }
 
-      timeline.slots.forEach((slot, idx) => {
-        if (slot.price <= 0) return;
-        const cx = slotCenterX(idx);
-        const bh = Math.max(4, ((slot.price - minP) / spanP) * (plotH * 0.82));
-        ctx.fillStyle = (factorHoverSlot === idx) ? 'rgba(96, 165, 250, 0.35)' : 'rgba(51, 65, 85, 0.42)';
-        ctx.fillRect(cx - barW / 2, padT + plotH - bh, barW, bh);
+      const rows = factorPeriodMode === 'QUARTERLY' ? (s.quarterlyHistory || []) : (s.history || []);
+      const mappedRows = rows.map((r, idx) => {
+        const slotPos = rows.length === 1 ? Math.floor(slots / 2) : Math.round(((idx + 0.5) / rows.length) * (slots - 1));
+        return { ...r, slotPos };
       });
 
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = 'bold 10px sans-serif';
-      ctx.textAlign = 'center';
-      [0, 12, 24, 36, 48, 59].forEach(idx => {
-        if (timeline.slots[idx]) {
-          ctx.fillText(timeline.slots[idx].ym.slice(2), slotCenterX(idx), H - 7);
-        }
-      });
-
-      const seriesMap = {};
-      const showInlineAll = singleMode && !isQuarterly;
-      let drewZeroLine = false;
-
-      activeFactorMetrics.forEach((mKey, mIdx) => {
-        const meta = FACTOR_META.find(x => x.key === mKey);
-        if (!meta) return;
-
-        const byKey = new Map();
-        rawRows.forEach(row => {
-          const v = row[mKey];
-          if (v === null || v === undefined || !isFinite(Number(v))) return;
-          const sPos = mapRowDateToTimelinePos(row, timeline, isQuarterly);
-          if (sPos >= 0) {
-            const dedupKey = row.label || String(sPos);
-            byKey.set(dedupKey, { slotPos: sPos, x: slotCenterX(sPos), val: Number(v), label: row.label });
-          }
-        });
-
-        const pts = Array.from(byKey.values()).sort((a, b) => a.slotPos - b.slotPos);
-        seriesMap[mKey] = { meta, pts };
-        if (!pts.length) return;
-
-        const vals = pts.map(p => p.val);
-        const rawMin = Math.min(...vals);
-        const rawMax = Math.max(...vals);
-        const rawSpan = rawMax - rawMin;
-        const peakMag = Math.max(Math.abs(rawMax), Math.abs(rawMin), 1e-6);
-        const minSpanFloor = peakMag * 0.25;
-
-        let minV, maxV;
-        if (rawSpan < minSpanFloor) {
-          const mid = (rawMin + rawMax) / 2;
-          minV = mid - minSpanFloor / 2;
-          maxV = mid + minSpanFloor / 2;
-        } else {
-          minV = rawMin - rawSpan * 0.12;
-          maxV = rawMax + rawSpan * 0.12;
-        }
-        if (rawMin >= 0 && rawMin < rawMax * 0.18) minV = Math.min(minV, 0);
-        const spanV = Math.max(0.0001, maxV - minV);
-        const toFactorY = v => padT + plotH * 0.88 - ((v - minV) / spanV) * (plotH * 0.74);
-
-        if (singleMode) {
-          ctx.font = 'bold 9.5px sans-serif';
-          ctx.textAlign = 'right';
-          for (let g = 0; g <= 3; g++) {
-            const tickVal = minV + (spanV * g) / 3;
-            const gy = toFactorY(tickVal);
-            ctx.strokeStyle = 'rgba(51, 65, 85, 0.35)';
-            ctx.lineWidth = 1;
-            ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W - padR, gy); ctx.stroke();
-            ctx.fillStyle = meta.color;
-            ctx.fillText(formatFactorPointVal(s.ticker, meta, tickVal), padL - 6, gy + 3);
-          }
-          ctx.textAlign = 'left';
-        }
-
-        if (!drewZeroLine && minV <= 0 && maxV > 0 && (rawMin < 0 || singleMode)) {
-          const yZero = toFactorY(0);
-          ctx.strokeStyle = 'rgba(248, 113, 113, 0.55)';
-          ctx.lineWidth = 1.1;
-          ctx.setLineDash([4, 3]);
-          ctx.beginPath(); ctx.moveTo(padL, yZero); ctx.lineTo(W - padR, yZero); ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = '#fca5a5';
-          ctx.font = 'bold 9px sans-serif';
-          ctx.textAlign = 'right';
-          ctx.fillText('0 기준선', W - padR - 2, yZero - 3);
-          ctx.textAlign = 'left';
-          drewZeroLine = true;
-        }
-
-        ctx.strokeStyle = meta.color;
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        pts.forEach((pt, idx) => {
-          const y = toFactorY(pt.val);
-          pt.y = y;
-          if (idx === 0) ctx.moveTo(pt.x, y);
-          else ctx.lineTo(pt.x, y);
-        });
-        ctx.stroke();
-
-        pts.forEach((pt, idx) => {
-          ctx.fillStyle = pt.val < 0 ? '#f43f5e' : meta.color;
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, isQuarterly ? 3.2 : 4, 0, Math.PI * 2);
-          ctx.fill();
-
-          if (showInlineAll) {
-            ctx.font = `bold ${uiPrefs.fsFactor}px sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.fillText(formatFactorPointVal(s.ticker, meta, pt.val), pt.x, Math.max(13, pt.y - 9));
-          } else if (idx === pts.length - 1) {
-            ctx.font = `bold ${uiPrefs.fsFactor}px sans-serif`;
-            ctx.textAlign = 'right';
-            const yOff = (mIdx % 2 === 0) ? -8 : 13;
-            ctx.fillText(`${meta.label} ${formatFactorPointVal(s.ticker, meta, pt.val)}`, Math.min(W - 6, pt.x + 8), Math.max(13, Math.min(H - 22, pt.y + yOff)));
-          }
-        });
-      });
-
-      if (legendBar) {
-        legendBar.innerHTML = activeFactorMetrics.map(k => {
-          const item = seriesMap[k];
-          if (!item) return '';
-          return `<span style="color:${item.meta.color}">● ${item.meta.label} <span class="text-slate-400 font-bold">(${item.pts.length}기 실데이터)</span></span>`;
+      if (legend) {
+        legend.innerHTML = activeFactorMetrics.map(k => {
+          const meta = FACTOR_META.find(m => m.key === k);
+          return `<span style="color:${meta.color}">● ${meta.label}</span>`;
         }).join('');
       }
 
-      if (factorHoverSlot >= 0 && factorHoverSlot < totalSlots) {
-        const hx = slotCenterX(factorHoverSlot);
-        ctx.strokeStyle = 'rgba(226, 232, 240, 0.5)';
-        ctx.setLineDash([3, 3]);
-        ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, padT + plotH); ctx.stroke();
-        ctx.setLineDash([]);
+      activeFactorMetrics.forEach((key, fIdx) => {
+        const meta = FACTOR_META.find(m => m.key === key);
+        const pts = mappedRows.filter(r => r[key] !== null && r[key] !== undefined && isFinite(Number(r[key])));
+        if (!pts.length) return;
+
+        let minV = Math.min(...pts.map(p => Number(p[key])));
+        let maxV = Math.max(...pts.map(p => Number(p[key])));
+        if (minV < 0 && maxV > 0) {
+          // keep zero inside range
+        } else if (Math.abs(maxV - minV) < Math.max(0.5, Math.abs(maxV) * 0.15)) {
+          const mid = (maxV + minV) / 2;
+          const pad = Math.max(1, Math.abs(mid) * 0.25);
+          minV = mid - pad;
+          maxV = mid + pad;
+        } else {
+          const sp = maxV - minV;
+          minV -= sp * 0.15;
+          maxV += sp * 0.15;
+        }
+        const valToY = v => padT + ((maxV - v) / Math.max(0.0001, maxV - minV)) * plotH;
+
+        if (minV < 0 && maxV > 0) {
+          const y0 = valToY(0);
+          ctx.save();
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = 'rgba(244, 63, 94, 0.45)';
+          ctx.beginPath();
+          ctx.moveTo(padL, y0);
+          ctx.lineTo(W - padR, y0);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        if (fIdx === 0) {
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = '600 10px Inter, sans-serif';
+          [minV, (minV + maxV) / 2, maxV].forEach(tv => {
+            ctx.fillText(formatFactorPointVal(s.ticker, meta, tv), 4, valToY(tv) + 3);
+          });
+        }
+
+        ctx.strokeStyle = meta.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        pts.forEach((p, idx) => {
+          const x = slotToX(p.slotPos);
+          const y = valToY(Number(p[key]));
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+
+        pts.forEach((p, idx) => {
+          const x = slotToX(p.slotPos);
+          const y = valToY(Number(p[key]));
+          ctx.fillStyle = meta.color;
+          ctx.beginPath();
+          ctx.arc(x, y, 4, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (pts.length <= 6 || idx === 0 || idx === pts.length - 1) {
+            ctx.font = `700 ${uiPrefs.fsFactor || 11}px Inter, sans-serif`;
+            ctx.fillText(formatFactorPointVal(s.ticker, meta, p[key]), Math.max(padL, x - 18), fIdx % 2 === 0 ? y - 8 : y + 15);
+          }
+        });
+      });
+
+      // X-Axis Labels
+      if (monthly.length) {
+        ctx.fillStyle = '#64748b';
+        ctx.font = '600 10px Inter, sans-serif';
+        [0, Math.floor(monthly.length / 2), monthly.length - 1].forEach(idx => {
+          if (monthly[idx]) ctx.fillText(monthly[idx][0].slice(2), slotToX(idx) - 14, H - 6);
+        });
       }
 
-      lastFactorGeom = { s, timeline, seriesMap, padL, padR, plotW, totalSlots };
+      lastFactorGeom = { padL, plotW, slots, mappedRows, monthly, ticker: s.ticker };
     }
 
     function bindFactorChartEvents() {
@@ -2290,678 +2705,68 @@
       const tip = document.getElementById('factor-hover-tooltip');
       if (!canvas || !tip) return;
 
-      const handlePos = clientX => {
-        if (!lastFactorGeom) return;
+      const onMove = clientX => {
+        if (!lastFactorGeom || !lastFactorGeom.mappedRows.length) return;
         const rect = canvas.getBoundingClientRect();
-        const relX = clientX - rect.left;
-        const { s, timeline, seriesMap, padL, plotW, totalSlots } = lastFactorGeom;
-        const slotIdx = Math.max(0, Math.min(totalSlots - 1, Math.floor(((relX - padL) / plotW) * totalSlots)));
-        factorHoverSlot = slotIdx;
-        renderFactorHistoryChart();
-
-        const slot = timeline.slots[slotIdx];
-        let rowsHtml = `<div class="font-black text-white border-b border-slate-800 pb-1 mb-1">${slot.ym} · 월말 주가 <span class="text-amber-300">${formatPrice(s.ticker, slot.price)}</span></div>`;
-        Object.values(seriesMap).forEach(({ meta, pts }) => {
-          if (!pts.length) return;
-          let nearest = pts[0];
-          let nIdx = 0;
-          pts.forEach((p, i) => {
-            if (Math.abs(p.slotPos - slotIdx) < Math.abs(nearest.slotPos - slotIdx)) {
-              nearest = p;
-              nIdx = i;
-            }
-          });
-          let deltaTxt = '';
-          if (nIdx > 0 && pts[nIdx - 1].val !== 0) {
-            const prevV = pts[nIdx - 1].val;
-            const chg = ((nearest.val - prevV) / Math.abs(prevV)) * 100;
-            deltaTxt = ` <span class="${chg >= 0 ? 'text-rose-400' : 'text-sky-400'}">(${chg >= 0 ? '+' : ''}${chg.toFixed(1)}%)</span>`;
-          }
-          rowsHtml += `<div style="color:${meta.color}" class="font-bold">${meta.label} (${nearest.label}): <strong>${formatFactorPointVal(s.ticker, meta, nearest.val)}</strong>${deltaTxt}</div>`;
+        const relX = clientX - rect.left - lastFactorGeom.padL;
+        const slot = Math.round((relX / lastFactorGeom.plotW) * lastFactorGeom.slots);
+        let best = null, bestDist = Infinity;
+        lastFactorGeom.mappedRows.forEach(r => {
+          const d = Math.abs(r.slotPos - slot);
+          if (d < bestDist) { bestDist = d; best = r; }
         });
-        tip.innerHTML = rowsHtml;
+        if (!best || bestDist > 5) {
+          tip.classList.add('hidden');
+          return;
+        }
+        const mBar = lastFactorGeom.monthly[best.slotPos];
+        const lines = activeFactorMetrics.map(k => {
+          const meta = FACTOR_META.find(m => m.key === k);
+          return `<div style="color:${meta.color}">● ${meta.label}: <strong>${formatFactorPointVal(lastFactorGeom.ticker, meta, best[k])}</strong></div>`;
+        }).join('');
+        tip.innerHTML = `
+          <div class="font-black text-white border-b border-slate-800 pb-1 mb-1">${best.label} ${mBar ? `· 월말주가 ${formatPrice(lastFactorGeom.ticker, mBar[1])}` : ''}</div>
+          ${lines}
+        `;
         tip.classList.remove('hidden');
       };
 
-      canvas.addEventListener('mousemove', e => handlePos(e.clientX));
-      canvas.addEventListener('touchstart', e => { if (e.touches[0]) handlePos(e.touches[0].clientX); }, { passive: true });
-      canvas.addEventListener('touchmove', e => { if (e.touches[0]) handlePos(e.touches[0].clientX); }, { passive: true });
-      canvas.addEventListener('mouseleave', () => {
-        factorHoverSlot = -1;
-        tip.classList.add('hidden');
-        renderFactorHistoryChart();
-      });
+      canvas.addEventListener('mousemove', e => onMove(e.clientX));
+      canvas.addEventListener('touchstart', e => { if (e.touches[0]) onMove(e.touches[0].clientX); }, { passive: true });
+      canvas.addEventListener('mouseleave', () => tip.classList.add('hidden'));
     }
 
-    // ==================== 9C. BUYBACKS & 1-YEAR VOLUME PROFILE ====================
-    function setBuybackSideFilter(side) {
+    function setBuybackFilter(side) {
       buybackSideFilter = side;
       const s = analyzedStocks.find(x => x.ticker === currentTicker);
-      if (s) renderBuybackTable(s);
+      if (s) renderBuybackBox(s);
     }
 
-    function renderBuybackTable(s) {
+    function renderBuybackBox(s) {
       const box = document.getElementById('detail-buyback-box');
       if (!box) return;
-      const allRows = s.buybacks || [];
-      const filtered = allRows.filter(r => buybackSideFilter === 'ALL' || r.side === buybackSideFilter);
+      const all = s.buybacks || [];
+      const filtered = buybackSideFilter === 'ALL' ? all : all.filter(b => b.side === buybackSideFilter);
 
       box.innerHTML = `
-        <div class="flex items-center justify-between flex-wrap gap-2 mb-2.5">
-          <span class="text-xs text-slate-400 font-bold">자사주 및 내부자 공시 내역</span>
+        <div class="space-y-2.5 text-xs">
           <div class="flex items-center gap-1.5">
-            ${[['ALL', `전체 (${allRows.length})`], ['BUY', '매입'], ['SELL', '매도']].map(([k, lbl]) => `
-              <button type="button" onclick="setBuybackSideFilter('${k}')" class="px-2.5 py-1 rounded-lg text-xs font-extrabold ${buybackSideFilter === k ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">${lbl}</button>
+            ${[['ALL', `전체 (${all.length})`], ['BUY', '매입'], ['SELL', '매도']].map(([k, lbl]) => `
+              <button onclick="setBuybackFilter('${k}')" class="px-2.5 py-1 rounded-lg font-extrabold ${buybackSideFilter === k ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300'}">${lbl}</button>
             `).join('')}
           </div>
-        </div>
-        ${filtered.length ? `
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-              <thead>
-                <tr class="border-b border-slate-800 text-slate-400">
-                  <th class="py-1.5 pr-2">구분</th>
-                  <th class="py-1.5 pr-2">주체</th>
-                  <th class="py-1.5 pr-2">일시</th>
-                  <th class="py-1.5 text-right">금액</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-800/60">
-                ${filtered.map(r => {
-                  const isBuy = r.side === 'BUY';
-                  return `
-                    <tr>
-                      <td class="py-2 pr-2"><span class="px-2 py-0.5 rounded text-[11px] font-extrabold ${isBuy ? 'bg-rose-500/20 text-rose-300' : 'bg-sky-500/20 text-sky-300'}">${r.kind || (isBuy ? '매입' : '매도')}</span></td>
-                      <td class="py-2 pr-2 font-bold text-slate-200">${r.who || '-'}</td>
-                      <td class="py-2 pr-2 text-slate-400">${r.when || '-'}</td>
-                      <td class="py-2 text-right font-extrabold text-white">${Number(r.amount) > 0 ? formatAmountCompact(s.ticker, r.amount, true) : '<span class="text-slate-400 font-bold">공시 참조</span>'}</td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
-        ` : '<div class="text-xs text-slate-400 py-2">해당 조건의 자사주 또는 내부자 거래 공시 내역이 없습니다.</div>'}
-      `;
-    }
-
-    function renderProfitLossAndCurrentTable(s) {
-      const box = document.getElementById('detail-profit-loss-box');
-      if (!box || !s) return;
-
-      const recent1Y = (s.candles || []).slice(-252);
-      if (!recent1Y.length) {
-        box.innerHTML = '<div class="text-xs text-slate-400 py-2">최근 1년 일봉 거래량 데이터를 불러오는 중입니다...</div>';
-        return;
-      }
-
-      const rep = savedReports[s.ticker] || {};
-      const t = s.target || {};
-      const stopP = Number(rep.stop || t.low || s.low52 || s.price * 0.85);
-      const stopLabel = rep.stop > 0 ? '리포트 손절가' : (t.low > 0 ? 'Bear 최저가' : '52주 최저가');
-      const targetP = Number(rep.target || t.mean || s.high52 || s.price * 1.15);
-      const targetLabel = rep.target > 0 ? '리포트 목표가' : (t.mean > 0 ? '컨센서스 평균' : '52주 최고가');
-
-      const lows = recent1Y.map(c => Number(c[3]));
-      const highs = recent1Y.map(c => Number(c[2]));
-      const minRange = Math.min(...lows, stopP, s.price);
-      const maxRange = Math.max(...highs, targetP, s.price);
-      const numCols = 23;
-      const step = Math.max(0.0001, (maxRange - minRange) / numCols);
-      const bucketVols = new Array(numCols).fill(0);
-
-      let totalVol = 0, weightedPV = 0, leftVol = 0, rightVol = 0;
-      recent1Y.forEach(c => {
-        const typ = (Number(c[2]) + Number(c[3]) + Number(c[4])) / 3;
-        const vol = Number(c[5] || 0);
-        totalVol += vol;
-        weightedPV += typ * vol;
-        if (typ < s.price) leftVol += vol;
-        else rightVol += vol;
-        const bIdx = Math.max(0, Math.min(numCols - 1, Math.floor((typ - minRange) / step)));
-        bucketVols[bIdx] += vol;
-      });
-
-      const vwap1Y = totalVol > 0 ? weightedPV / totalVol : s.price;
-      const maxBucketVol = Math.max(...bucketVols, 1);
-      const curCol = Math.max(0, Math.min(numCols - 1, Math.floor((s.price - minRange) / step)));
-      const leftVolPct = totalVol > 0 ? ((leftVol / totalVol) * 100).toFixed(1) : '0.0';
-      const rightVolPct = totalVol > 0 ? ((rightVol / totalVol) * 100).toFixed(1) : '0.0';
-
-      const colsHtml = bucketVols.map((v, idx) => {
-        const dotCount = Math.max(1, Math.min(9, Math.round((v / maxBucketVol) * 9)));
-        const isCurrent = idx === curCol;
-        const isGainSide = idx > curCol;
-        const dotColor = isCurrent ? 'bg-white ring-2 ring-amber-300' : (isGainSide ? 'bg-rose-400' : 'bg-sky-400');
-        let dots = '';
-        for (let d = 0; d < dotCount; d++) {
-          dots += `<span class="w-2 h-2 rounded-full ${dotColor} block"></span>`;
-        }
-        return `
-          <div class="relative flex flex-col items-center justify-center gap-1 min-w-[10px] flex-1 h-28 ${isCurrent ? 'border-x border-dashed border-amber-300/60 bg-amber-300/5' : ''}">
-            ${isCurrent ? `<div class="absolute -top-7 px-2 py-0.5 rounded bg-white text-slate-950 text-[10px] font-black whitespace-nowrap shadow">현재 ${formatPrice(s.ticker, s.price)}</div>` : ''}
-            ${dots}
-          </div>
-        `;
-      }).join('');
-
-      const lossDropPct = s.price > 0 ? ((stopP - s.price) / s.price) * 100 : 0;
-      const gainUpPct = s.price > 0 ? ((targetP - s.price) / s.price) * 100 : 0;
-
-      let rrBadgeText = '손익비 N/A';
-      let rrCardVal = 'N/A';
-      let rrCardNote = '';
-      let rrColorClass = 'text-slate-400';
-      if (gainUpPct <= 0) {
-        rrBadgeText = '⚠️ 목표가 초과 (상승여력 음수)';
-        rrCardVal = '목표가 초과';
-        rrCardNote = '현재가가 목표가 이상';
-        rrColorClass = 'text-rose-400';
-      } else if (lossDropPct >= 0) {
-        rrBadgeText = '⚠️ 손절가 상회 (기준 재설정)';
-        rrCardVal = '기준 재설정';
-        rrCardNote = '손절가가 현재가 이상';
-        rrColorClass = 'text-amber-400';
-      } else {
-        const ratioNum = gainUpPct / Math.abs(lossDropPct);
-        const ratioStr = ratioNum.toFixed(2);
-        rrBadgeText = `손익비 1 : ${ratioStr}`;
-        rrCardVal = `1 : ${ratioStr}`;
-        rrCardNote = ratioNum >= 2 ? '손익비 양호' : (ratioNum >= 1 ? '손익비 보통' : '손익비 불리');
-        rrColorClass = ratioNum >= 2 ? 'text-emerald-300' : (ratioNum >= 1 ? 'text-amber-300' : 'text-rose-400');
-      }
-
-      box.innerHTML = `
-        <div class="flex items-center justify-between flex-wrap gap-2">
-          <p class="text-xs text-slate-400">최근 1년(252일) <strong>실제 가격대별 누적 거래량(Volume Profile)</strong> 기반 매물 분포 · 1년 VWAP <strong class="text-amber-300">${formatPrice(s.ticker, vwap1Y)}</strong></p>
-          <span class="px-2.5 py-1 rounded-full bg-slate-800 ${rrColorClass} text-xs font-extrabold">${rrBadgeText}</span>
-        </div>
-
-        <div class="pt-8 pb-3 px-2 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-1 overflow-x-auto">
-          ${colsHtml}
-        </div>
-        <div class="flex items-center justify-between text-[11px] font-bold text-slate-400 px-1">
-          <span>1년 최저 ${formatPrice(s.ticker, minRange)}</span>
-          <span>1년 거래량 가중평균(VWAP) ${formatPrice(s.ticker, vwap1Y)}</span>
-          <span>1년 최고 ${formatPrice(s.ticker, maxRange)}</span>
-        </div>
-
-        <div class="grid grid-cols-3 gap-2 text-center pt-1">
-          <div class="p-2.5 rounded-xl bg-sky-950/30 border border-sky-500/30">
-            <div class="text-[11px] font-bold text-sky-300">● 좌측 하단 (${stopLabel})</div>
-            <div class="text-sm font-black text-sky-400 mt-0.5">${formatPrice(s.ticker, stopP)} (${lossDropPct >= 0 ? '+' : ''}${lossDropPct.toFixed(1)}%)</div>
-            <div class="text-[11px] text-slate-400">실제 거래량 비중 ${leftVolPct}%</div>
-          </div>
-          <div class="p-2.5 rounded-xl bg-slate-900 border border-slate-800 flex flex-col justify-center">
-            <div class="text-[11px] font-bold text-slate-400">목표 / 손절 손익비</div>
-            <div class="text-base font-black ${rrColorClass} mt-0.5">${rrCardVal}</div>
-            <div class="text-[10px] text-slate-400">${rrCardNote}</div>
-          </div>
-          <div class="p-2.5 rounded-xl bg-rose-950/30 border border-rose-500/30">
-            <div class="text-[11px] font-bold text-rose-300">● 우측 상단 (${targetLabel})</div>
-            <div class="text-sm font-black text-rose-400 mt-0.5">${formatPrice(s.ticker, targetP)} (${gainUpPct >= 0 ? '+' : ''}${gainUpPct.toFixed(1)}%)</div>
-            <div class="text-[11px] text-slate-400">실제 거래량 비중 ${rightVolPct}%</div>
-          </div>
+          ${filtered.length ? filtered.map(b => `
+            <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-black ${b.side === 'BUY' ? 'bg-rose-500/20 text-rose-300' : 'bg-sky-500/20 text-sky-300'} mr-1.5">${b.side === 'BUY' ? '매입' : '매도'}</span>
+                <span class="font-bold text-slate-100">${b.who}</span>
+                <div class="text-[10px] text-slate-400 mt-0.5">${b.when || '-'}</div>
+              </div>
+              <div class="font-black text-white shrink-0">${b.amount ? formatAmountCompact(s.ticker, b.amount, true) : '공시 접수'}</div>
+            </div>
+          `).join('') : `<div class="text-slate-400 py-2">표시할 자사주·내부자 거래 내역이 없습니다.</div>`}
         </div>
       `;
-    }
-
-    // ==================== 9D. MAIN CANDLE CHART, DRAWING TOOLS & TOUCH/MOUSE EVENTS ====================
-    function setTimeframe(tf) {
-      currentTimeframe = tf;
-      panOffset = 0;
-      ['D', 'W', 'M'].forEach(k => {
-        const b = document.getElementById('tf-btn-' + k);
-        if (!b) return;
-        const act = k === tf;
-        b.className = `px-2.5 py-1 rounded-lg text-xs font-extrabold ${act ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'}`;
-      });
-      renderCharts();
-    }
-
-    function adjustZoom(factor) {
-      zoomLevel = Math.max(0.35, Math.min(4.5, zoomLevel * factor));
-      renderCharts();
-    }
-
-    function toggleSubCharts() {
-      const vWrap = document.getElementById('volume-sub-wrap');
-      const rWrap = document.getElementById('rsi-sub-wrap');
-      if (vWrap) vWrap.classList.toggle('hidden', !document.getElementById('sub-vol-chk')?.checked);
-      if (rWrap) rWrap.classList.toggle('hidden', !document.getElementById('sub-rsi-chk')?.checked);
-      renderCharts();
-    }
-
-    function toggleDrawTool(tool) {
-      activeDrawTool = (activeDrawTool === tool) ? 'NONE' : tool;
-      pendingFibStartPrice = null;
-      pendingTrendStart = null;
-      ['HLINE', 'TREND', 'FIB'].forEach(t => {
-        const b = document.getElementById('tool-' + t);
-        if (!b) return;
-        const act = activeDrawTool === t;
-        b.className = `px-2.5 py-1 rounded-lg text-xs font-bold transition ${act ? 'bg-blue-600 text-white shadow' : 'bg-slate-800 hover:bg-slate-700 text-slate-200'}`;
-      });
-      if (activeDrawTool === 'HLINE') showToast('차트 위 원하는 가격 높이를 클릭(터치)하세요.');
-      if (activeDrawTool === 'TREND') showToast('추세선 시작점을 클릭(터치)하세요.');
-      if (activeDrawTool === 'FIB') showToast('피보나치 고점(또는 저점)을 클릭(터치)하세요.');
-    }
-
-    function clearCurrentDrawings() {
-      if (!currentTicker) return;
-      savedChartDrawings[currentTicker] = [];
-      localStorage.setItem('sutock_drawings', JSON.stringify(savedChartDrawings));
-      renderCharts();
-      showToast('작도선이 모두 초기화되었습니다.');
-    }
-
-    function renderCharts() {
-      const canvas = document.getElementById('main-candle-canvas');
-      const rsiCanvas = document.getElementById('rsi-sub-canvas');
-      if (!canvas) return;
-      const s = analyzedStocks.find(x => x.ticker === currentTicker);
-      if (!s || !s.candles || !s.candles.length) return;
-
-      const ind = getCachedChartIndicators(s, currentTimeframe);
-      const bars = ind.bars;
-      const total = bars.length;
-      const visibleCount = Math.min(total, Math.max(20, Math.round(95 / zoomLevel)));
-      const maxPan = Math.max(0, total - visibleCount);
-      panOffset = Math.min(maxPan, Math.max(0, panOffset));
-      const endIdx = total - panOffset;
-      const startIdx = Math.max(0, endIdx - visibleCount);
-      const slice = bars.slice(startIdx, endIdx);
-      if (!slice.length) return;
-
-      const ma5Arr = document.getElementById('ma-chk-5')?.checked ? ind.ma5.slice(startIdx, endIdx) : null;
-      const ma10Arr = document.getElementById('ma-chk-10')?.checked ? ind.ma10.slice(startIdx, endIdx) : null;
-      const ma20Arr = document.getElementById('ma-chk-20')?.checked ? ind.ma20.slice(startIdx, endIdx) : null;
-      const ma200Arr = document.getElementById('ma-chk-200')?.checked ? ind.ma200.slice(startIdx, endIdx) : null;
-      const showTargetProj = !!document.getElementById('target-proj-chk')?.checked && s.target && Number(s.target.mean) > 0;
-
-      const dpr = window.devicePixelRatio || 1;
-      const W = Math.max(300, canvas.parentElement.clientWidth - 12);
-      const H = Number(uiPrefs.candleHeight || 330);
-      canvas.width = W * dpr;
-      canvas.height = H * dpr;
-      canvas.style.height = H + 'px';
-      const ctx = canvas.getContext('2d');
-      ctx.scale(dpr, dpr);
-      ctx.clearRect(0, 0, W, H);
-
-      const padL = 10;
-      const forecastW = showTargetProj ? Math.min(130, Math.round(W * 0.24)) : 0;
-      const padR = 64;
-      const padT = 18;
-      const padB = 22;
-      const plotW = W - padL - padR - forecastW;
-      const plotH = H - padT - padB;
-
-      let minPrice = Math.min(...slice.map(b => Number(b[3])));
-      let maxPrice = Math.max(...slice.map(b => Number(b[2])));
-      const rep = savedReports[s.ticker] || {};
-      [rep.target, rep.buy1, rep.buy2, rep.stop].forEach(v => {
-        if (Number(v) > 0) {
-          minPrice = Math.min(minPrice, Number(v));
-          maxPrice = Math.max(maxPrice, Number(v));
-        }
-      });
-      if (showTargetProj) {
-        [s.target.low, s.target.mean, s.target.high].forEach(v => {
-          if (Number(v) > 0) {
-            minPrice = Math.min(minPrice, Number(v));
-            maxPrice = Math.max(maxPrice, Number(v));
-          }
-        });
-      }
-
-      const margin = (maxPrice - minPrice) * 0.08 || maxPrice * 0.05;
-      minPrice = Math.max(0.0001, minPrice - margin);
-      maxPrice = maxPrice + margin;
-      const spanP = Math.max(0.0001, maxPrice - minPrice);
-      const toY = p => padT + ((maxPrice - p) / spanP) * plotH;
-      const toPrice = y => maxPrice - ((y - padT) / plotH) * spanP;
-      const stepX = plotW / slice.length;
-      const toX = localIdx => padL + localIdx * stepX + stepX / 2;
-
-      ctx.font = 'bold 10px sans-serif';
-      ctx.textAlign = 'left';
-      for (let g = 0; g <= 4; g++) {
-        const gp = minPrice + (spanP * g) / 4;
-        const gy = toY(gp);
-        ctx.strokeStyle = 'rgba(30, 41, 59, 0.7)';
-        ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(padL, gy); ctx.lineTo(W - padR, gy); ctx.stroke();
-        ctx.fillStyle = '#94a3b8';
-        ctx.fillText(isKoreanTicker(s.ticker) ? Math.round(gp).toLocaleString() : gp.toFixed(1), W - padR + 5, gy + 3);
-      }
-
-      ctx.fillStyle = '#94a3b8';
-      ctx.textAlign = 'center';
-      const labelStep = Math.max(1, Math.floor(slice.length / 5));
-      for (let i = 0; i < slice.length; i += labelStep) {
-        ctx.fillText(String(slice[i][0]).slice(2, 10), toX(i), H - 6);
-      }
-      ctx.textAlign = 'left';
-
-      const drawings = savedChartDrawings[s.ticker] || [];
-      drawings.forEach(dr => {
-        if (dr.type === 'HLINE') {
-          const y = toY(dr.price);
-          ctx.strokeStyle = '#fbbf24';
-          ctx.lineWidth = 1.4;
-          ctx.setLineDash([5, 4]);
-          ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = '#fbbf24';
-          ctx.font = 'bold 10px sans-serif';
-          ctx.fillText(`지지·저항 ${formatPrice(s.ticker, dr.price)}`, padL + 6, y - 4);
-        } else if (dr.type === 'TREND') {
-          const i1 = dr.date1 ? resolveDateToBarIdx(bars, dr.date1) : dr.idx1;
-          const i2 = dr.date2 ? resolveDateToBarIdx(bars, dr.date2) : dr.idx2;
-          if (i1 < 0 || i2 < 0) return;
-          const x1 = toX(i1 - startIdx);
-          const y1 = toY(dr.p1);
-          const x2 = toX(i2 - startIdx);
-          const y2 = toY(dr.p2);
-          let sx = x1, sy = y1, ex = x2, ey = y2;
-          const dx = x2 - x1;
-          if (Math.abs(dx) > 0.1) {
-            const slope = (y2 - y1) / dx;
-            if (trendExtendMode === 'RIGHT' || trendExtendMode === 'BOTH') {
-              ex = padL + plotW;
-              ey = y1 + slope * (ex - x1);
-            }
-            if (trendExtendMode === 'BOTH') {
-              sx = padL;
-              sy = y1 + slope * (sx - x1);
-            }
-          }
-          ctx.strokeStyle = '#38bdf8';
-          ctx.lineWidth = 1.8;
-          ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
-          ctx.fillStyle = '#38bdf8';
-          ctx.beginPath(); ctx.arc(x1, y1, 3, 0, Math.PI * 2); ctx.arc(x2, y2, 3, 0, Math.PI * 2); ctx.fill();
-        } else if (dr.type === 'FIB') {
-          const levels = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0];
-          const shades = [
-            'rgba(244, 63, 94, 0.08)', 'rgba(251, 191, 36, 0.08)', 'rgba(52, 211, 153, 0.08)',
-            'rgba(56, 189, 248, 0.08)', 'rgba(167, 139, 250, 0.08)', 'rgba(232, 121, 249, 0.08)'
-          ];
-          const diff = dr.p2 - dr.p1;
-          levels.forEach((lv, li) => {
-            const fp = dr.p1 + diff * lv;
-            const fy = toY(fp);
-            if (li < levels.length - 1) {
-              const nextFy = toY(dr.p1 + diff * levels[li + 1]);
-              ctx.fillStyle = shades[li % shades.length];
-              ctx.fillRect(padL, Math.min(fy, nextFy), plotW, Math.abs(nextFy - fy));
-            }
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
-            ctx.lineWidth = 1;
-            ctx.beginPath(); ctx.moveTo(padL, fy); ctx.lineTo(padL + plotW, fy); ctx.stroke();
-            ctx.fillStyle = '#cbd5e1';
-            ctx.font = 'bold 9.5px sans-serif';
-            ctx.fillText(`${(lv * 100).toFixed(1)}% (${formatPrice(s.ticker, fp)})`, padL + 6, fy - 2);
-          });
-        }
-      });
-
-      [
-        { val: rep.target, label: '목표가', color: '#f43f5e' },
-        { val: rep.buy1, label: '1차매수', color: '#34d399' },
-        { val: rep.buy2, label: '2차매수', color: '#fbbf24' },
-        { val: rep.stop, label: '손절가', color: '#38bdf8' }
-      ].forEach(line => {
-        if (Number(line.val) > 0) {
-          const y = toY(Number(line.val));
-          ctx.strokeStyle = line.color;
-          ctx.lineWidth = 1.4;
-          ctx.setLineDash([4, 3]);
-          ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + plotW, y); ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = line.color;
-          ctx.font = 'bold 10px sans-serif';
-          ctx.fillText(`${line.label} ${formatPrice(s.ticker, line.val)}`, padL + 6, y - 4);
-        }
-      });
-
-      const candleW = Math.max(2, stepX * 0.66);
-      slice.forEach((b, i) => {
-        const o = Number(b[1]), h = Number(b[2]), l = Number(b[3]), c = Number(b[4]);
-        const isUp = c >= o;
-        const col = isUp ? '#f43f5e' : '#38bdf8';
-        const cx = toX(i);
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 1.1;
-        ctx.beginPath(); ctx.moveTo(cx, toY(h)); ctx.lineTo(cx, toY(l)); ctx.stroke();
-
-        const topY = toY(Math.max(o, c));
-        const botY = toY(Math.min(o, c));
-        ctx.fillStyle = col;
-        ctx.fillRect(cx - candleW / 2, topY, candleW, Math.max(1.5, botY - topY));
-      });
-
-      [
-        { arr: ma5Arr, color: '#34d399' },
-        { arr: ma10Arr, color: '#22d3ee' },
-        { arr: ma20Arr, color: '#fbbf24' },
-        { arr: ma200Arr, color: '#f43f5e' }
-      ].forEach(ma => {
-        if (!ma.arr) return;
-        ctx.strokeStyle = ma.color;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        let started = false;
-        ma.arr.forEach((v, i) => {
-          if (v === null) return;
-          const x = toX(i);
-          const y = toY(v);
-          if (!started) { ctx.moveTo(x, y); started = true; }
-          else ctx.lineTo(x, y);
-        });
-        ctx.stroke();
-      });
-
-      if (showTargetProj) {
-        const lastX = toX(slice.length - 1);
-        const lastY = toY(Number(slice[slice.length - 1][4]));
-        const endProjX = padL + plotW + forecastW - 8;
-        ctx.fillStyle = 'rgba(99, 102, 241, 0.06)';
-        ctx.fillRect(padL + plotW, padT, forecastW, plotH);
-
-        [
-          { val: s.target.high, label: 'Bull', color: '#f43f5e' },
-          { val: s.target.mean, label: 'Avg', color: '#fbbf24' },
-          { val: s.target.low, label: 'Bear', color: '#38bdf8' }
-        ].forEach(sc => {
-          if (Number(sc.val) > 0) {
-            const ty = toY(Number(sc.val));
-            ctx.strokeStyle = sc.color;
-            ctx.lineWidth = 1.5;
-            ctx.setLineDash([4, 3]);
-            ctx.beginPath(); ctx.moveTo(lastX, lastY); ctx.lineTo(endProjX, ty); ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.fillStyle = sc.color;
-            ctx.font = 'bold 9.5px sans-serif';
-            ctx.textAlign = 'right';
-            ctx.fillText(`${sc.label} ${formatPrice(s.ticker, sc.val)}`, endProjX, ty - 3);
-            ctx.textAlign = 'left';
-          }
-        });
-      }
-
-      if (hoverIdx >= 0 && hoverIdx < slice.length) {
-        const hx = toX(hoverIdx);
-        ctx.strokeStyle = 'rgba(226, 232, 240, 0.5)';
-        ctx.setLineDash([3, 3]);
-        ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, padT + plotH); ctx.stroke();
-        ctx.setLineDash([]);
-      }
-
-      lastChartGeom = { slice, startIdx, padL, plotW, stepX, toPrice, W, padR, forecastW };
-
-      const volCanvas = document.getElementById('volume-sub-canvas');
-      if (volCanvas && document.getElementById('sub-vol-chk')?.checked) {
-        renderVolumeSubChart(volCanvas, slice, W, padL, padR + forecastW, stepX);
-      }
-      if (rsiCanvas && document.getElementById('sub-rsi-chk')?.checked) {
-        renderRsiSubChart(rsiCanvas, ind.rsi.slice(startIdx, endIdx), W, padL, padR + forecastW, stepX);
-      }
-    }
-
-    function renderVolumeSubChart(canvas, slice, W, padL, padRightTotal, stepX) {
-      const dpr = window.devicePixelRatio || 1;
-      const H = 76;
-      canvas.width = W * dpr;
-      canvas.height = H * dpr;
-      canvas.style.height = H + 'px';
-      const ctx = canvas.getContext('2d');
-      ctx.scale(dpr, dpr);
-      ctx.clearRect(0, 0, W, H);
-
-      const padT = 6, padB = 8;
-      const plotH = H - padT - padB;
-      const maxVol = Math.max(...slice.map(b => Number(b[5] || 0)), 1);
-      const barW = Math.max(2, stepX * 0.66);
-
-      slice.forEach((b, i) => {
-        const o = Number(b[1]), h = Number(b[2]), l = Number(b[3]), c = Number(b[4]), v = Number(b[5] || 0);
-        const totalH = Math.max(2, (v / maxVol) * plotH);
-        const buyRatio = (h > l) ? Math.max(0.08, Math.min(0.92, (c - l) / (h - l))) : (c >= o ? 0.65 : 0.35);
-        const buyH = totalH * buyRatio;
-        const sellH = totalH - buyH;
-        const cx = padL + i * stepX + stepX / 2;
-        const baseY = padT + plotH;
-
-        ctx.fillStyle = 'rgba(244, 63, 94, 0.85)';
-        ctx.fillRect(cx - barW / 2, baseY - buyH, barW, buyH);
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
-        ctx.fillRect(cx - barW / 2, baseY - buyH - sellH, barW, sellH);
-      });
-    }
-
-    function renderRsiSubChart(canvas, rsiSeries, W, padL, padRightTotal, stepX) {
-      const dpr = window.devicePixelRatio || 1;
-      const H = 84;
-      canvas.width = W * dpr;
-      canvas.height = H * dpr;
-      canvas.style.height = H + 'px';
-      const ctx = canvas.getContext('2d');
-      ctx.scale(dpr, dpr);
-      ctx.clearRect(0, 0, W, H);
-
-      const padT = 8, padB = 10;
-      const plotH = H - padT - padB;
-      const toY = v => padT + ((100 - v) / 100) * plotH;
-
-      ctx.fillStyle = 'rgba(244, 63, 94, 0.08)';
-      ctx.fillRect(padL, toY(100), W - padL - padRightTotal, toY(70) - toY(100));
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
-      ctx.fillRect(padL, toY(30), W - padL - padRightTotal, toY(0) - toY(30));
-
-      [70, 30].forEach(lv => {
-        const y = toY(lv);
-        ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
-        ctx.setLineDash([3, 3]);
-        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padRightTotal, y); ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '9px sans-serif';
-        ctx.fillText(String(lv), W - padRightTotal + 4, y + 3);
-      });
-
-      ctx.strokeStyle = '#a78bfa';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      rsiSeries.forEach((v, i) => {
-        const x = padL + i * stepX + stepX / 2;
-        const y = toY(v);
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
-    }
-
-    function updateFloatingPopup(clientX) {
-      const popup = document.getElementById('floating-ohlcv-popup');
-      const canvas = document.getElementById('main-candle-canvas');
-      if (!popup || !canvas || !lastChartGeom) return;
-      const s = analyzedStocks.find(x => x.ticker === currentTicker);
-      if (!s) return;
-
-      const rect = canvas.getBoundingClientRect();
-      const relX = clientX - rect.left;
-      const { slice, padL, stepX } = lastChartGeom;
-      const idx = Math.max(0, Math.min(slice.length - 1, Math.floor((relX - padL) / stepX)));
-      hoverIdx = idx;
-      renderCharts();
-
-      const bar = slice[idx];
-      const prev = idx > 0 ? slice[idx - 1] : bar;
-      const pct = Number(prev[4]) > 0 ? ((Number(bar[4]) - Number(prev[4])) / Number(prev[4])) * 100 : 0;
-      const buyPct = (Number(bar[2]) > Number(bar[3]))
-        ? Math.round(((Number(bar[4]) - Number(bar[3])) / (Number(bar[2]) - Number(bar[3]))) * 100)
-        : (Number(bar[4]) >= Number(bar[1]) ? 65 : 35);
-
-      document.getElementById('fp-date').textContent = bar[0];
-      const pctEl = document.getElementById('fp-pct');
-      pctEl.textContent = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
-      pctEl.className = `font-extrabold ${pct >= 0 ? 'text-rose-400' : 'text-sky-400'}`;
-      document.getElementById('fp-open').textContent = formatPrice(s.ticker, bar[1]);
-      document.getElementById('fp-high').textContent = formatPrice(s.ticker, bar[2]);
-      document.getElementById('fp-low').textContent = formatPrice(s.ticker, bar[3]);
-      document.getElementById('fp-close').textContent = formatPrice(s.ticker, bar[4]);
-      document.getElementById('fp-extra').innerHTML = `거래량 ${Number(bar[5] || 0).toLocaleString()} · <span class="text-rose-400">추정 매수압력 ${buyPct}%</span> / <span class="text-sky-400">매도압력 ${100 - buyPct}%</span>`;
-
-      popup.classList.remove('hidden');
-    }
-
-    function handleChartPointAction(clientX, clientY) {
-      if (activeDrawTool === 'NONE' || !lastChartGeom) return;
-      const canvas = document.getElementById('main-candle-canvas');
-      const rect = canvas.getBoundingClientRect();
-      const relX = clientX - rect.left;
-      const relY = clientY - rect.top;
-      const meta = lastChartGeom;
-      const clickedPrice = meta.toPrice(relY);
-      const localIdx = Math.max(0, Math.min(meta.slice.length - 1, Math.floor((relX - meta.padL) / meta.stepX)));
-      const clickedDate = String(meta.slice[localIdx]?.[0] || TODAY_STR);
-      if (!savedChartDrawings[currentTicker]) savedChartDrawings[currentTicker] = [];
-
-      if (activeDrawTool === 'HLINE') {
-        savedChartDrawings[currentTicker].push({ type: 'HLINE', price: clickedPrice });
-        localStorage.setItem('sutock_drawings', JSON.stringify(savedChartDrawings));
-        toggleDrawTool('NONE');
-        renderCharts();
-        showToast('지지·저항선이 저장되었습니다.');
-      } else if (activeDrawTool === 'TREND') {
-        if (!pendingTrendStart) {
-          pendingTrendStart = { date: clickedDate, price: clickedPrice };
-          showToast('시작점 지정 완료 · 끝점을 클릭(터치)하세요.');
-        } else {
-          savedChartDrawings[currentTicker].push({
-            type: 'TREND',
-            date1: pendingTrendStart.date, p1: pendingTrendStart.price,
-            date2: clickedDate, p2: clickedPrice
-          });
-          localStorage.setItem('sutock_drawings', JSON.stringify(savedChartDrawings));
-          toggleDrawTool('NONE');
-          renderCharts();
-          showToast('대각선 추세선이 날짜 기준으로 저장되었습니다.');
-        }
-      } else if (activeDrawTool === 'FIB') {
-        if (pendingFibStartPrice === null) {
-          pendingFibStartPrice = clickedPrice;
-          showToast('피보나치 기준점 지정 완료 · 반대편 극점을 클릭(터치)하세요.');
-        } else {
-          savedChartDrawings[currentTicker].push({ type: 'FIB', p1: pendingFibStartPrice, p2: clickedPrice });
-          localStorage.setItem('sutock_drawings', JSON.stringify(savedChartDrawings));
-          toggleDrawTool('NONE');
-          renderCharts();
-          showToast('피보나치 구간 음영이 저장되었습니다.');
-        }
-      }
     }
 
     function bindChartEvents() {

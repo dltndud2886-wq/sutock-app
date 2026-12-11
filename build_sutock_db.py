@@ -979,17 +979,18 @@ def main():
     load_sec_cik_map()
     db = load_existing_db()
     stocks = db.get("stocks", {})
+    if isinstance(stocks, list):
+        stocks = {s["ticker"]: s for s in stocks if isinstance(s, dict) and s.get("ticker")}
     targets = collect_target_tickers(stocks)
     print(f"총 {len(targets)}개 대상 종목 동기화 시작...")
 
     five_years_ago = (datetime.now() - timedelta(days=1860)).strftime("%Y-%m-%d")
     fourteen_days_ago = (datetime.now() - timedelta(days=14)).strftime("%Y-%m-%d")
 
-if isinstance(stocks, list):
-        stocks = {s["ticker"]: s for s in stocks if isinstance(s, dict) and s.get("ticker")}
     new_targets = [t for t in targets if len(stocks.get(t[0], {}).get("candles", [])) < 100]
     inc_targets = [t for t in targets if len(stocks.get(t[0], {}).get("candles", [])) >= 100]
-    
+
+    candle_frames = {}
     if new_targets:
         print(f"신규 5년 일봉 배치 수집: {len(new_targets)}종목")
         candle_frames.update(batch_download_candles(new_targets, five_years_ago))

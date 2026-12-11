@@ -136,7 +136,7 @@ def load_sec_cik_map():
 
 
 def fetch_sec_edgar_fundamentals(tk, cur_px, mcap):
-    """Official SEC EDGAR XBRL fallback for US stocks (5Y 10-K + 20Q 10-Q)."""
+    """Official SEC EDGAR XBRL fallback for US stocks (5Y 10-K + 20Q 10-Q across any fiscal calendar)."""
     cik_map = load_sec_cik_map()
     cik = cik_map.get(tk.upper())
     if not cik:
@@ -154,34 +154,38 @@ def fetch_sec_edgar_fundamentals(tk, cur_px, mcap):
             q = (mo - 1) // 3 + 1
             return yr, q
 
-        def get_annual_series(tags):
-            by_yr = {}
+        def get_annual_records(tags):
+            # Returns dict keyed by end_dt[:10] -> {year, endDate, filedDate, val}
+            by_end = {}
             for tag in tags:
                 units = (us_gaap.get(tag) or {}).get("units") or {}
                 arr = units.get("USD") or units.get("USD/shares") or units.get("shares") or []
                 for item in arr:
                     if item.get("form") != "10-K":
                         continue
-                    end_dt = str(item.get("end") or "")
+                    end_dt = str(item.get("end") or "")[:10]
+                    filed_dt = str(item.get("filed") or "")[:10]
                     val = safe_float(item.get("val"))
-                    if not end_dt or val is None:
+                    if len(end_dt) < 10 or val is None:
                         continue
-                    start_dt = str(item.get("start") or "")
-                    if start_dt:
+                    start_dt = str(item.get("start") or "")[:10]
+                    if len(start_dt) == 10:
                         try:
-                            days = (datetime.strptime(end_dt[:10], "%Y-%m-%d") - datetime.strptime(start_dt[:10], "%Y-%m-%d")).days
+                            days = (datetime.strptime(end_dt, "%Y-%m-%d") - datetime.strptime(start_dt, "%Y-%m-%d")).days
                             if days < 320:
                                 continue
                         except Exception:
                             pass
                     yr = int(end_dt[:4])
-                    by_yr[yr] = val
-                if by_yr:
+                    by_end[end_dt] = {"year": yr, "endDate": end_dt, "filedDate": filed_dt, "val": val}
+                if by_end:
                     break
-            return by_yr
+            return by_end
 
-        def get_quarterly_series(tags, is_instant=False):
+        def get_quarterly_records(tags, is_instant=False):
+            # Returns dict keyed by (yr, q) -> {year, q, endDate, filedDate, val}
             by_yq = {}
+            q_by_end = {}
             for tag in tags:
                 units = (us_gaap.get(tag) or {}).get("units") or {}
                 arr = units.get("USD") or units.get("USD/shares") or units.get("shares") or []
@@ -189,54 +193,101 @@ def fetch_sec_edgar_fundamentals(tk, cur_px, mcap):
                     form = item.get("form")
                     if form not in ("10-Q", "10-K"):
                         continue
-                    end_dt = str(item.get("end") or "")
+                    end_dt = str(item.get("end") or "")[:10]
+                    filed_dt = str(item.get("filed") or "")[:10]
                     val = safe_float(item.get("val"))
-                    if not end_dt or val is None:
+                    if len(end_dt) < 10 or val is None:
                         continue
                     yr, q = parse_end_yq(end_dt)
                     if is_instant:
-                        by_yq[(yr, q)] = val
+                        rec = {"year": yr, "q": q, "endDate": end_dt, "filedDate": filed_dt, "val": val}
+                        by_yq[(yr, q)] = rec
+                        q_by_end[end_dt] = rec
                     else:
                         if form != "10-Q":
                             continue
-                        start_dt = str(item.get("start") or "")
-                        if not start_dt:
+                        start_dt = str(item.get("start") or "")[:10]
+                        if len(start_dt) < 10:
                             continue
                         try:
-                            days = (datetime.strptime(end_dt[:10], "%Y-%m-%d") - datetime.strptime(start_dt[:10], "%Y-%m-%d")).days
-                            if 70 <= days <= 105:
-                                by_yq[(yr, q)] = val
+                            days = (datetime.strptime(end_dt, "%Y-%m-%d") - datetime.strptime(start_dt, "%Y-%m-%d")).days
+                            if 70 <= days <= 110:
+                                rec = {"year": yr, "q": q, "endDate": end_dt, "filedDate": filed_dt, "val": val}
+                                by_yq[(yr, q)] = rec
+                                q_by_end[end_dt] = rec
                         except Exception:
                             continue
                 if by_yq:
                     break
+
+            # Derive Q4 universally for ANY fiscal year calendar (Jan, May, Jun, Aug, Sep, Oct, Dec)
             if not is_instant:
-                ann_map = get_annual_series(tags)
-                for yr, ann_v in ann_map.items():
-                    if (yr, 4) not in by_yq and all((yr, q) in by_yq for q in (1, 2, 3)):
-                        by_yq[(yr, 4)] = ann_v - (by_yq[(yr, 1)] + by_yq[(yr, 2)] + by_yq[(yr, 3)])
+                ann_by_end = get_annual_records(tags)
+                sorted_q_ends = sorted(q_by_end.keys())
+                for ann_end, arec in ann_by_end.items():
+                    ayr, aq = parse_end_yq(ann_end)
+                    if (ayr, aq) in by_yq:
+                        continue
+                    try:
+                        ann_dt_obj = datetime.strptime(ann_end, "%Y-%m-%d")
+                    except Exception:
+                        continue
+                    prior_3 = []
+                    for qe in sorted_q_ends:
+                        try:
+                            q_dt_obj = datetime.strptime(qe, "%Y-%m-%d")
+                            diff_days = (ann_dt_obj - q_dt_obj).days
+                            if 55 <= diff_days <= 315:
+                                prior_3.append(q_by_end[qe])
+                        except Exception:
+                            continue
+                    if len(prior_3) == 3:
+                        q4_val = arec["val"] - sum(x["val"] for x in prior_3)
+                        by_yq[(ayr, aq)] = {
+                            "year": ayr,
+                            "q": aq,
+                            "endDate": ann_end,
+                            "filedDate": arec.get("filedDate", ""),
+                            "val": q4_val
+                        }
             return by_yq
 
-        rev_a = get_annual_series(["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"])
-        op_a = get_annual_series(["OperatingIncomeLoss"])
-        ni_a = get_annual_series(["NetIncomeLoss"])
-        eps_a = get_annual_series(["EarningsPerShareDiluted", "EarningsPerShareBasic"])
-        eq_a = get_annual_series(["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"])
-        liab_a = get_annual_series(["Liabilities"])
-        ocf_a = get_annual_series(["NetCashProvidedByUsedInOperatingActivities"])
-        capex_a = get_annual_series(["PaymentsToAcquirePropertyPlantAndEquipment"])
+        rev_a_raw = get_annual_records(["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"])
+        op_a_raw = get_annual_records(["OperatingIncomeLoss"])
+        ni_a_raw = get_annual_records(["NetIncomeLoss"])
+        eps_a_raw = get_annual_records(["EarningsPerShareDiluted", "EarningsPerShareBasic"])
+        eq_a_raw = get_annual_records(["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"])
+        liab_a_raw = get_annual_records(["Liabilities"])
+        ocf_a_raw = get_annual_records(["NetCashProvidedByUsedInOperatingActivities"])
+        capex_a_raw = get_annual_records(["PaymentsToAcquirePropertyPlantAndEquipment"])
+
+        def by_year_map(end_dict):
+            out = {}
+            for _, r in sorted(end_dict.items()):
+                out[r["year"]] = r
+            return out
+
+        rev_a = by_year_map(rev_a_raw)
+        op_a = by_year_map(op_a_raw)
+        ni_a = by_year_map(ni_a_raw)
+        eps_a = by_year_map(eps_a_raw)
+        eq_a = by_year_map(eq_a_raw)
+        liab_a = by_year_map(liab_a_raw)
+        ocf_a = by_year_map(ocf_a_raw)
+        capex_a = by_year_map(capex_a_raw)
 
         years = sorted(set(rev_a.keys()) | set(ni_a.keys()))[-5:]
         ann_rows = []
         for yr in years:
-            rev = rev_a.get(yr)
-            op_inc = op_a.get(yr)
-            ni = ni_a.get(yr)
-            eps = eps_a.get(yr)
-            eq = eq_a.get(yr)
-            liab = liab_a.get(yr)
-            ocf = ocf_a.get(yr)
-            capex = capex_a.get(yr) or 0.0
+            r_rec = rev_a.get(yr) or ni_a.get(yr) or {}
+            rev = (rev_a.get(yr) or {}).get("val")
+            op_inc = (op_a.get(yr) or {}).get("val")
+            ni = (ni_a.get(yr) or {}).get("val")
+            eps = (eps_a.get(yr) or {}).get("val")
+            eq = (eq_a.get(yr) or {}).get("val")
+            liab = (liab_a.get(yr) or {}).get("val")
+            ocf = (ocf_a.get(yr) or {}).get("val")
+            capex = (capex_a.get(yr) or {}).get("val") or 0.0
             fcf = (ocf - abs(capex)) if ocf is not None else None
 
             roe = (ni / eq * 100.0) if (ni is not None and eq and eq > 0) else None
@@ -247,7 +298,10 @@ def fetch_sec_edgar_fundamentals(tk, cur_px, mcap):
             psr = (mcap / rev) if (mcap > 0 and rev and rev > 0) else None
 
             ann_rows.append({
-                "year": yr, "label": str(yr),
+                "year": yr,
+                "label": str(yr),
+                "endDate": r_rec.get("endDate", ""),
+                "filedDate": r_rec.get("filedDate", ""),
                 "rev": round(rev, 2) if rev is not None else None,
                 "eps": round(eps, 2) if eps is not None else None,
                 "roe": round(roe, 1) if roe is not None else None,
@@ -263,27 +317,28 @@ def fetch_sec_edgar_fundamentals(tk, cur_px, mcap):
                 "tbv": round(eq, 2) if eq is not None else None
             })
 
-        rev_q = get_quarterly_series(["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"], False)
-        op_q = get_quarterly_series(["OperatingIncomeLoss"], False)
-        ni_q = get_quarterly_series(["NetIncomeLoss"], False)
-        eps_q = get_quarterly_series(["EarningsPerShareDiluted", "EarningsPerShareBasic"], False)
-        eq_q = get_quarterly_series(["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], True)
-        liab_q = get_quarterly_series(["Liabilities"], True)
-        ocf_q = get_quarterly_series(["NetCashProvidedByUsedInOperatingActivities"], False)
-        capex_q = get_quarterly_series(["PaymentsToAcquirePropertyPlantAndEquipment"], False)
+        rev_q = get_quarterly_records(["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"], False)
+        op_q = get_quarterly_records(["OperatingIncomeLoss"], False)
+        ni_q = get_quarterly_records(["NetIncomeLoss"], False)
+        eps_q = get_quarterly_records(["EarningsPerShareDiluted", "EarningsPerShareBasic"], False)
+        eq_q = get_quarterly_records(["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], True)
+        liab_q = get_quarterly_records(["Liabilities"], True)
+        ocf_q = get_quarterly_records(["NetCashProvidedByUsedInOperatingActivities"], False)
+        capex_q = get_quarterly_records(["PaymentsToAcquirePropertyPlantAndEquipment"], False)
 
         yq_keys = sorted(set(rev_q.keys()) | set(ni_q.keys()))[-20:]
         qtr_rows = []
         for (yr, q) in yq_keys:
             lbl = f"{str(yr)[2:]}.{q}Q"
-            rev = rev_q.get((yr, q))
-            op_inc = op_q.get((yr, q))
-            ni = ni_q.get((yr, q))
-            eps = eps_q.get((yr, q))
-            eq = eq_q.get((yr, q))
-            liab = liab_q.get((yr, q))
-            ocf = ocf_q.get((yr, q))
-            capex = capex_q.get((yr, q)) or 0.0
+            base_rec = rev_q.get((yr, q)) or ni_q.get((yr, q)) or {}
+            rev = (rev_q.get((yr, q)) or {}).get("val")
+            op_inc = (op_q.get((yr, q)) or {}).get("val")
+            ni = (ni_q.get((yr, q)) or {}).get("val")
+            eps = (eps_q.get((yr, q)) or {}).get("val")
+            eq = (eq_q.get((yr, q)) or {}).get("val")
+            liab = (liab_q.get((yr, q)) or {}).get("val")
+            ocf = (ocf_q.get((yr, q)) or {}).get("val")
+            capex = (capex_q.get((yr, q)) or {}).get("val") or 0.0
             fcf = (ocf - abs(capex)) if ocf is not None else None
 
             roe = ((ni * 4.0) / eq * 100.0) if (ni is not None and eq and eq > 0) else None
@@ -294,7 +349,10 @@ def fetch_sec_edgar_fundamentals(tk, cur_px, mcap):
             psr = (mcap / (rev * 4.0)) if (mcap > 0 and rev and rev > 0) else None
 
             qtr_rows.append({
-                "year": yr, "label": lbl,
+                "year": yr,
+                "label": lbl,
+                "endDate": base_rec.get("endDate", ""),
+                "filedDate": base_rec.get("filedDate", ""),
                 "rev": round(rev, 2) if rev is not None else None,
                 "eps": round(eps, 2) if eps is not None else None,
                 "roe": round(roe, 1) if roe is not None else None,
@@ -310,7 +368,7 @@ def fetch_sec_edgar_fundamentals(tk, cur_px, mcap):
                 "tbv": round(eq, 2) if eq is not None else None
             })
 
-        return {"history": ann_rows, "quarterlyHistory": qtr_rows}
+        return {"history": ann_rows, "quarterlyHistory": qtr_rows, "cik": cik}
     except Exception:
         return {}
 
@@ -409,6 +467,7 @@ def fetch_naver_kr_fundamentals(tk, cur_px):
                 mo = int(digits[1]) if len(digits) > 1 else 12
                 q = (mo - 1) // 3 + 1
                 lbl = f"{str(yr)[2:]}.{q}Q" if is_q else str(yr)
+                end_dt_str = f"{yr}-{str(mo).zfill(2)}-30"
 
                 def get_m(names):
                     for nm in names:
@@ -435,7 +494,10 @@ def fetch_naver_kr_fundamentals(tk, cur_px):
                 psr_v = (mcap / rev_krw) if (mcap > 0 and rev_krw and rev_krw > 0) else None
 
                 parsed_rows.append({
-                    "year": yr, "label": lbl,
+                    "year": yr,
+                    "label": lbl,
+                    "endDate": end_dt_str,
+                    "filedDate": end_dt_str,
                     "rev": round(rev_krw, 0) if rev_krw is not None else None,
                     "eps": round(eps, 0) if eps is not None else None,
                     "roe": round(roe, 1) if roe is not None else None,
@@ -470,7 +532,7 @@ def get_val(df, candidates):
     return None
 
 
-def extract_statement_series(inc_df, bal_df, cf_df, merged_candles, is_quarterly=False):
+def extract_statement_series(inc_df, bal_df, cf_df, merged_candles, is_quarterly=False, ticker=""):
     if inc_df is None or inc_df.empty:
         return [], []
     parsed_cols = []
@@ -499,9 +561,14 @@ def extract_statement_series(inc_df, bal_df, cf_df, merged_candles, is_quarterly
 
     rows = []
     buybacks = []
+    is_kr = ticker.endswith(".KS") or ticker.endswith(".KQ")
+    cf_src_url = f"https://finance.naver.com/item/coinfo.naver?code={ticker.split('.')[0]}" if is_kr else f"https://finance.yahoo.com/quote/{ticker}/cash-flow"
+    cf_src_name = "네이버재무" if is_kr else "Yahoo 재무"
+
     for yr, mo, col in parsed_cols:
         q = (mo - 1) // 3 + 1
         lbl = f"{str(yr)[2:]}.{q}Q" if is_quarterly else str(yr)
+        dt_lbl = col.strftime("%Y-%m-%d") if hasattr(col, "strftime") else str(col)[:10]
 
         sub_inc = inc_df[[col]]
         sub_bal = bal_df[[col]] if (bal_df is not None and col in bal_df.columns) else pd.DataFrame()
@@ -561,6 +628,8 @@ def extract_statement_series(inc_df, bal_df, cf_df, merged_candles, is_quarterly
         rows.append({
             "year": yr,
             "label": lbl,
+            "endDate": dt_lbl,
+            "filedDate": dt_lbl,
             "rev": round(rev, 2) if rev is not None else None,
             "eps": round(eps, 2) if eps is not None else None,
             "roe": round(roe, 1) if roe is not None else None,
@@ -578,14 +647,15 @@ def extract_statement_series(inc_df, bal_df, cf_df, merged_candles, is_quarterly
             "tbv": round(tbv, 2) if tbv is not None else None
         })
 
-        dt_lbl = col.strftime("%Y-%m-%d") if hasattr(col, "strftime") else str(col)[:10]
         if repurchase is not None and abs(repurchase) > 0:
             buybacks.append({
                 "who": "기업 자사주 매입·소각 (현금흐름표)",
                 "when": dt_lbl,
                 "amount": round(abs(repurchase), 2),
                 "side": "BUY",
-                "kind": "자사주 매입"
+                "kind": "자사주 매입",
+                "sourceUrl": cf_src_url,
+                "sourceName": cf_src_name
             })
         if issuance is not None and abs(issuance) > 0:
             buybacks.append({
@@ -593,7 +663,9 @@ def extract_statement_series(inc_df, bal_df, cf_df, merged_candles, is_quarterly
                 "when": dt_lbl,
                 "amount": round(abs(issuance), 2),
                 "side": "SELL",
-                "kind": "자사주 매도"
+                "kind": "자사주 매도",
+                "sourceUrl": cf_src_url,
+                "sourceName": cf_src_name
             })
 
     return rows, buybacks
@@ -606,7 +678,9 @@ def merge_statement_history(old_rows, new_rows, max_keep):
             by_lbl[r["label"]] = r
     for r in (new_rows or []):
         if r and r.get("label"):
-            by_lbl[r["label"]] = r
+            prev = by_lbl.get(r["label"], {})
+            merged_r = {**prev, **{k: v for k, v in r.items() if v is not None}}
+            by_lbl[r["label"]] = merged_r
     return sorted(by_lbl.values(), key=lambda x: x.get("label", ""))[-max_keep:]
 
 
@@ -725,7 +799,8 @@ def should_refresh_fundamentals(old_fund):
         return True
     if not old_fund.get("history"):
         return True
-    if len(old_fund.get("quarterlyHistory") or []) < 12:
+    q_hist = old_fund.get("quarterlyHistory") or []
+    if len(q_hist) < 12 or not (q_hist[-1] or {}).get("filedDate"):
         return True
     if (old_fund.get("per") or 0) <= 0 and (old_fund.get("roe") or 0) == 0 and (old_fund.get("marcap") or 0) <= 0:
         return True
@@ -764,6 +839,7 @@ def fetch_opendart_treasury_map():
                 rpt = str(row.get("report_nm") or "")
                 sc = str(row.get("stock_code") or "").strip()
                 cc = str(row.get("corp_code") or "").strip()
+                rcp = str(row.get("rcept_no") or "").strip()
                 if not sc or len(sc) != 6:
                     continue
                 is_buy = "자기주식취득" in rpt
@@ -774,12 +850,15 @@ def fetch_opendart_treasury_map():
                     corp_to_stock[cc] = (sc, str(row.get("corp_name") or sc))
                 dt_raw = str(row.get("rcept_dt") or "")
                 when_str = f"{dt_raw[:4]}-{dt_raw[4:6]}-{dt_raw[6:8]}" if len(dt_raw) == 8 else dt_raw
+                dart_url = f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcp}" if rcp else f"https://finance.naver.com/item/news_notice.naver?code={sc}"
                 entry = {
                     "who": f"{row.get('corp_name', sc)} ({rpt[:24]})",
                     "when": when_str,
                     "amount": None,
                     "side": "BUY" if is_buy else "SELL",
-                    "kind": "자사주 매입" if is_buy else "자사주 매도"
+                    "kind": "자사주 매입" if is_buy else "자사주 매도",
+                    "sourceUrl": dart_url,
+                    "sourceName": "금감원 DART"
                 }
                 for suffix in (".KS", ".KQ"):
                     result.setdefault(f"{sc}{suffix}", []).append(entry)
@@ -799,13 +878,17 @@ def fetch_opendart_treasury_map():
                     for drow in dp.get("list", []) or []:
                         raw_amt = str(drow.get(amt_key) or "").replace(",", "").strip()
                         amt_num = safe_float(raw_amt)
+                        rcp = str(drow.get("rcept_no") or "").strip()
                         when_dt = str(drow.get("aq_dd") or drow.get("dp_dd") or drow.get("rcept_dt") or "")[:10]
+                        dart_url = f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcp}" if rcp else f"https://finance.naver.com/item/news_notice.naver?code={sc}"
                         detailed.append({
                             "who": f"{cname} ({kind_lbl} 결정)",
                             "when": when_dt,
                             "amount": amt_num,
                             "side": side,
-                            "kind": kind_lbl
+                            "kind": kind_lbl,
+                            "sourceUrl": dart_url,
+                            "sourceName": "금감원 DART"
                         })
                 except Exception:
                     continue
@@ -823,10 +906,8 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
     cur_px = (safe_float(merged_candles[-1][4]) if merged_candles else 0.0) or 0.0
 
     try:
-        # 1) Korean Stocks: Naver Finance API provides rock-solid valuations + 5Y/20Q history
         naver_data = fetch_naver_kr_fundamentals(tk, cur_px) if is_kr else {}
 
-        # 2) Yahoo Finance primary / supplement
         time.sleep(0.18)
         tkr = yf.Ticker(tk)
         info = {}
@@ -896,7 +977,8 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
                 getattr(tkr, "balance_sheet", None),
                 getattr(tkr, "cashflow", None),
                 merged_candles,
-                is_quarterly=False
+                is_quarterly=False,
+                ticker=tk
             )
         except Exception:
             pass
@@ -908,7 +990,8 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
                 getattr(tkr, "quarterly_balance_sheet", None),
                 getattr(tkr, "quarterly_cashflow", None),
                 merged_candles,
-                is_quarterly=True
+                is_quarterly=True,
+                ticker=tk
             )
         except Exception:
             pass
@@ -916,9 +999,10 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
         merged_ann = merge_statement_history(fund.get("history"), naver_data.get("history") or ann_rows, 5)
         merged_qtr = merge_statement_history(fund.get("quarterlyHistory"), naver_data.get("quarterlyHistory") or qtr_rows, 20)
 
-        # 3) US Stocks Fallback: SEC EDGAR XBRL if Yahoo Finance returned empty or short (<12Q) statements
-        if not is_kr and (not merged_ann or len(merged_qtr) < 12):
+        sec_cik = ""
+        if not is_kr:
             sec_data = fetch_sec_edgar_fundamentals(tk, cur_px, mcap)
+            sec_cik = sec_data.get("cik", "")
             if sec_data.get("history"):
                 merged_ann = merge_statement_history(merged_ann, sec_data["history"], 5)
             if sec_data.get("quarterlyHistory"):
@@ -943,6 +1027,7 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
         debt_ratio = latest_stmt.get("debtRatio") if latest_stmt.get("debtRatio") is not None else fund.get("debtRatio")
 
         insider_bb = []
+        sec_url = f"https://www.sec.gov/edgar/browse/?CIK={sec_cik}" if sec_cik else f"https://finance.yahoo.com/quote/{tk}/insider-transactions"
         try:
             ins_df = getattr(tkr, "insider_transactions", None)
             if ins_df is not None and not ins_df.empty:
@@ -962,7 +1047,9 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
                         "when": dt_s,
                         "amount": round(val_num, 2),
                         "side": "BUY" if is_buy else "SELL",
-                        "kind": "임원 매입" if is_buy else "임원 매도"
+                        "kind": "임원 매입" if is_buy else "임원 매도",
+                        "sourceUrl": sec_url,
+                        "sourceName": "SEC EDGAR"
                     })
         except Exception:
             pass
@@ -1021,6 +1108,26 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
     return tk, fund
 
 
+def _calc_rsi_last(closes, period=14):
+    if len(closes) <= period:
+        return 50.0
+    gains = 0.0
+    losses = 0.0
+    for i in range(1, period + 1):
+        d = closes[i] - closes[i - 1]
+        if d >= 0:
+            gains += d
+        else:
+            losses -= d
+    ag = gains / period
+    al = losses / period
+    for i in range(period + 1, len(closes)):
+        d = closes[i] - closes[i - 1]
+        ag = (ag * (period - 1) + (d if d > 0 else 0.0)) / period
+        al = (al * (period - 1) + (-d if d < 0 else 0.0)) / period
+    return 100.0 if al == 0 else (100.0 - (100.0 / (1.0 + ag / al)))
+
+
 def build_stock_summary(cs):
     last = cs[-1]
     prev = cs[-2] if len(cs) > 1 else last
@@ -1035,6 +1142,29 @@ def build_stock_summary(cs):
     b3y = cs[max(0, len(cs) - 756)]
     b3y_p = safe_float(b3y[4]) or p
     ret3y = ((p - b3y_p) / b3y_p * 100.0) if b3y_p > 0 else 0.0
+
+    closes_d = [safe_float(x[4]) or 0.0 for x in cs]
+    rsi_d = round(_calc_rsi_last(closes_d[-60:], 14), 1)
+    ma200_d = round(sum(closes_d[-200:]) / 200.0, 2) if len(closes_d) >= 200 else None
+
+    w_map = {}
+    m_map = {}
+    for c in cs:
+        ds = str(c[0])
+        cl = safe_float(c[4]) or 0.0
+        m_map[ds[:7]] = cl
+        try:
+            dt_obj = datetime.strptime(ds[:10], "%Y-%m-%d")
+            wk_key = (dt_obj - timedelta(days=dt_obj.weekday())).strftime("%Y-%m-%d")
+            w_map[wk_key] = cl
+        except Exception:
+            pass
+
+    w_closes = [w_map[k] for k in sorted(w_map.keys())]
+    m_closes = [m_map[k] for k in sorted(m_map.keys())]
+    ma200_w = round(sum(w_closes[-200:]) / 200.0, 2) if len(w_closes) >= 200 else None
+    ma10_m = round(sum(m_closes[-10:]) / 10.0, 2) if len(m_closes) >= 10 else None
+
     return {
         "price": p,
         "prevClose": pv,
@@ -1044,6 +1174,10 @@ def build_stock_summary(cs):
         "low52": l52,
         "drawdown52": round(dd52, 2),
         "ret3y": round(ret3y, 2),
+        "rsiD": rsi_d,
+        "ma200D": ma200_d,
+        "ma200W": ma200_w,
+        "ma10M": ma10_m,
         "lastDate": last[0]
     }
 
@@ -1080,7 +1214,6 @@ def fetch_macro_snapshot():
         except Exception as e:
             print(f"매크로 지수 수집 경고 ({k}):", e)
 
-    # Naver Finance fallback for KOSPI / KOSDAQ
     for k, ncode in [("KOSPI", "KOSPI"), ("KOSDAQ", "KOSDAQ")]:
         if k in macro:
             continue
@@ -1099,7 +1232,24 @@ def fetch_macro_snapshot():
         except Exception:
             pass
 
-    # Stooq CSV fallback for global indices/commodities
+    for k, wcode in [("SPX", ".INX"), ("NDX", ".IXIC"), ("VIX", ".VIX")]:
+        if k in macro:
+            continue
+        try:
+            url = f"https://api.stock.naver.com/index/{wcode}/basic"
+            with urlopen(Request(url, headers=WEB_HEADERS), timeout=6) as resp:
+                jd = json.loads(resp.read().decode("utf-8"))
+            val = safe_float(jd.get("closePrice"))
+            chg = safe_float(jd.get("fluctuationsRatio"))
+            if val and val > 0:
+                macro[k] = {
+                    "value": round(val, 2),
+                    "changePct": round(chg, 2) if chg is not None else 0.0,
+                    "asOf": datetime.now().strftime("%Y-%m-%d")
+                }
+        except Exception:
+            pass
+
     stooq_map = {"SPX": "^spx", "NDX": "^ndq", "VIX": "vi.f", "US10Y": "10usy.b", "WTI": "cl.f"}
     for k, ssym in stooq_map.items():
         if k in macro:
@@ -1122,7 +1272,6 @@ def fetch_macro_snapshot():
         except Exception:
             pass
 
-    # Direct FX fallback for USDKRW
     if "USDKRW" not in macro:
         try:
             with urlopen(Request("https://open.er-api.com/v6/latest/USD", headers=WEB_HEADERS), timeout=6) as resp:

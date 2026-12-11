@@ -2,7 +2,6 @@ name: Sutock Auto Data Sync
 
 on:
   schedule:
-    # 한국 장 마감 후 (15:50 KST = 06:50 UTC) & 미국 장 마감 후 (06:20 KST = 21:20 UTC)
     - cron: '50 6 * * 1-5'
     - cron: '20 21 * * 1-5'
   workflow_dispatch:
@@ -31,7 +30,7 @@ jobs:
       - name: Install dependencies
         run: |
           pip install --upgrade pip
-          pip install yfinance pandas numpy requests openpyxl
+          pip install yfinance pandas numpy requests openpyxl finance-datareader beautifulsoup4 lxml
 
       - name: Run Sutock DB Builder
         env:

@@ -346,6 +346,7 @@
               </div>
               <div class="flex items-center gap-2 text-xs font-bold">
                 <label class="inline-flex items-center gap-1 cursor-pointer text-slate-300"><input type="checkbox" id="sub-vol-chk" checked onchange="toggleSubCharts()" class="accent-blue-500" />📊 거래량 압력</label>
+                <label class="inline-flex items-center gap-1 cursor-pointer text-amber-300"><input type="checkbox" id="sub-inv-chk" checked onchange="toggleSubCharts()" class="accent-amber-400" />🏛️ 기관·외국인·개인 수급</label>
                 <label class="inline-flex items-center gap-1 cursor-pointer text-purple-300"><input type="checkbox" id="sub-rsi-chk" checked onchange="toggleSubCharts()" class="accent-purple-400" />📉 RSI(14)</label>
               </div>
             </div>
@@ -373,6 +374,14 @@
                 <span><span class="text-rose-400">■ 추정 매수압력</span> · <span class="text-sky-400">■ 추정 매도압력</span></span>
               </div>
               <canvas id="volume-sub-canvas" class="chart-canvas"></canvas>
+            </div>
+
+            <div id="investor-sub-wrap" class="rounded-xl bg-[#070b14] border border-slate-800/90 p-1.5">
+              <div class="flex items-center justify-between px-1.5 pb-0.5 text-[10px] font-bold text-slate-400 flex-wrap gap-1">
+                <span>🏛️ 기관 · 외국인 · 개인 순매수 거래량 <span id="inv-latest-summary" class="ml-1 text-slate-200"></span></span>
+                <span><span class="text-purple-400">■ 기관</span> · <span class="text-rose-400">■ 외국인</span> · <span class="text-sky-400">■ 개인</span></span>
+              </div>
+              <canvas id="investor-sub-canvas" class="chart-canvas"></canvas>
             </div>
 
             <div id="rsi-sub-wrap" class="rounded-xl bg-[#070b14] border border-slate-800/90 p-1.5">
@@ -781,6 +790,37 @@
       return rows;
     }
 
+    function makeSampleQuarterlyHistory(curYear, revBase, epsBase, roeBase, opmBase) {
+      const rows = [];
+      let qIdx = 0;
+      for (let y = curYear - 4; y <= curYear; y++) {
+        for (let q = 1; q <= 4; q++) {
+          const mult = (0.58 + qIdx * 0.024) * 0.25;
+          const wave = 1 + Math.sin(qIdx * 0.65) * 0.06;
+          rows.push({
+            year: y, label: `${String(y).slice(2)}.${q}Q`,
+            rev: Number((revBase * mult * wave).toFixed(2)),
+            eps: Number((epsBase * mult * wave).toFixed(2)),
+            roe: Number((roeBase * (0.82 + qIdx * 0.011) * wave).toFixed(1)),
+            roic: Number((roeBase * 0.72 * (0.82 + qIdx * 0.011) * wave).toFixed(1)),
+            fcf: Number((revBase * 0.21 * mult * wave).toFixed(2)),
+            per: Number((27 - qIdx * 0.32).toFixed(1)),
+            pbr: Number((6.0 + qIdx * 0.12).toFixed(2)),
+            psr: Number((5.3 + qIdx * 0.09).toFixed(2)),
+            debtRatio: Number((70 - qIdx * 0.9).toFixed(1)),
+            currentRatio: Number((162 + qIdx * 2.1).toFixed(1)),
+            opMargin: Number((opmBase * (0.86 + qIdx * 0.009) * wave).toFixed(1)),
+            rps: Number((epsBase * 3.2 * mult).toFixed(2)),
+            grossMargin: Number((opmBase + 22).toFixed(1)),
+            sga: Number((revBase * 0.14 * mult).toFixed(2)),
+            tbv: Number((revBase * 0.45 * (0.6 + qIdx * 0.02)).toFixed(2))
+          });
+          qIdx++;
+        }
+      }
+      return rows;
+    }
+
     const SAMPLE_RAW_DB = {
       "NVDA": {
         name: "엔비디아", market: "US",
@@ -790,7 +830,7 @@
           per: 46.2, forwardPe: 31.4, pbr: 48.5, psr: 26.8, roe: 112.4, opMargin: 62.1, debtRatio: 18.4, divYield: 0.03, marcap: 3480000000000,
           target: { low: 135, mean: 175, high: 220, count: 44 },
           history: makeSampleHistory(new Date().getFullYear(), 130000000000, 3.08, 112.4, 62.1),
-          quarterlyHistory: [],
+          quarterlyHistory: makeSampleQuarterlyHistory(new Date().getFullYear(), 130000000000, 3.08, 112.4, 62.1),
           buybacks: [{ who: "엔비디아 (자사주 매입·소각)", when: "2025-10-31", amount: 11200000000, side: "BUY", kind: "자사주 매입" }]
         }
       },
@@ -802,7 +842,7 @@
           per: 36.4, forwardPe: 31.2, pbr: 54.0, psr: 8.9, roe: 145.0, opMargin: 31.5, debtRatio: 142.0, divYield: 0.43, marcap: 3520000000000,
           target: { low: 195, mean: 248, high: 300, count: 39 },
           history: makeSampleHistory(new Date().getFullYear(), 391000000000, 6.37, 145.0, 31.5),
-          quarterlyHistory: [],
+          quarterlyHistory: makeSampleQuarterlyHistory(new Date().getFullYear(), 391000000000, 6.37, 145.0, 31.5),
           buybacks: [{ who: "애플 (자사주 매입·소각)", when: "2025-09-30", amount: 25400000000, side: "BUY", kind: "자사주 매입" }]
         }
       },
@@ -814,7 +854,7 @@
           per: 35.8, forwardPe: 30.1, pbr: 11.4, psr: 12.8, roe: 35.6, opMargin: 44.6, debtRatio: 32.1, divYield: 0.76, marcap: 3250000000000,
           target: { low: 420, mean: 505, high: 560, count: 48 },
           history: makeSampleHistory(new Date().getFullYear(), 254000000000, 12.23, 35.6, 44.6),
-          quarterlyHistory: [],
+          quarterlyHistory: makeSampleQuarterlyHistory(new Date().getFullYear(), 254000000000, 12.23, 35.6, 44.6),
           buybacks: [{ who: "마이크로소프트 (자사주 매입)", when: "2025-09-30", amount: 4200000000, side: "BUY", kind: "자사주 매입" }]
         }
       },
@@ -826,7 +866,7 @@
           per: 94.0, forwardPe: 78.5, pbr: 15.8, psr: 11.2, roe: 17.8, opMargin: 9.2, debtRatio: 18.5, divYield: 0.0, marcap: 1105000000000,
           target: { low: 180, mean: 315, high: 450, count: 42 },
           history: makeSampleHistory(new Date().getFullYear(), 98000000000, 3.67, 17.8, 9.2),
-          quarterlyHistory: [],
+          quarterlyHistory: makeSampleQuarterlyHistory(new Date().getFullYear(), 98000000000, 3.67, 17.8, 9.2),
           buybacks: []
         }
       },
@@ -838,7 +878,7 @@
           per: 11.8, forwardPe: 9.6, pbr: 1.05, psr: 1.42, roe: 9.4, opMargin: 12.8, debtRatio: 26.4, divYield: 2.24, marcap: 385000000000000,
           target: { low: 62000, mean: 82000, high: 98000, count: 28 },
           history: makeSampleHistory(new Date().getFullYear(), 302000000000000, 5466, 9.4, 12.8),
-          quarterlyHistory: [],
+          quarterlyHistory: makeSampleQuarterlyHistory(new Date().getFullYear(), 302000000000000, 5466, 9.4, 12.8),
           buybacks: [{ who: "삼성전자 (자기주식 취득 결정)", when: "2025-11-15", amount: 3000000000000, side: "BUY", kind: "자사주 매입" }]
         }
       },
@@ -850,7 +890,7 @@
           per: 9.4, forwardPe: 6.8, pbr: 2.15, psr: 2.35, roe: 26.8, opMargin: 34.2, debtRatio: 44.1, divYield: 0.85, marcap: 156500000000000,
           target: { low: 210000, mean: 275000, high: 330000, count: 26 },
           history: makeSampleHistory(new Date().getFullYear(), 66000000000000, 22870, 26.8, 34.2),
-          quarterlyHistory: [],
+          quarterlyHistory: makeSampleQuarterlyHistory(new Date().getFullYear(), 66000000000000, 22870, 26.8, 34.2),
           buybacks: []
         }
       }
@@ -1111,6 +1151,7 @@
         target: f.target || null,
         history: histArr,
         quarterlyHistory: qtrArr,
+        investorTrends: f.investorTrends || raw.investorTrends || [],
         buybacks: f.buybacks || [],
         news: f.news || raw.news || []
       };
@@ -2290,8 +2331,10 @@
 
     function toggleSubCharts() {
       const volOn = document.getElementById('sub-vol-chk')?.checked;
+      const invOn = document.getElementById('sub-inv-chk')?.checked;
       const rsiOn = document.getElementById('sub-rsi-chk')?.checked;
       document.getElementById('volume-sub-wrap')?.classList.toggle('hidden', !volOn);
+      document.getElementById('investor-sub-wrap')?.classList.toggle('hidden', !invOn);
       document.getElementById('rsi-sub-wrap')?.classList.toggle('hidden', !rsiOn);
       renderCharts();
     }
@@ -2536,6 +2579,9 @@
       if (document.getElementById('sub-vol-chk')?.checked) {
         renderVolumeSubChart(bars, startIdx, endIdx, totalSlots, padL, padR);
       }
+      if (document.getElementById('sub-inv-chk')?.checked) {
+        renderInvestorSubChart(s, bars, startIdx, endIdx, totalSlots, padL, padR);
+      }
       if (document.getElementById('sub-rsi-chk')?.checked) {
         renderRsiSubChart(ind.rsi, startIdx, endIdx, totalSlots, padL, padR);
       }
@@ -2548,7 +2594,7 @@
       if (!slice.length) return;
       const dpr = window.devicePixelRatio || 1;
       const W = Math.max(300, Math.floor(canvas.getBoundingClientRect().width || 640));
-      const H = 68;
+      const H = 74;
       canvas.width = W * dpr;
       canvas.height = H * dpr;
       canvas.style.height = H + 'px';
@@ -2557,19 +2603,110 @@
 
       const plotW = W - padL - padR;
       const maxVol = Math.max(...slice.map(b => Number(b[5] || 0)), 1);
-      const bw = Math.max(2, (plotW / totalSlots) * 0.65);
+      const barW = Math.max(2, (plotW / totalSlots) * 0.66);
 
       slice.forEach((b, i) => {
-        const x = padL + ((i + 0.5) / totalSlots) * plotW;
         const h = Number(b[2]), l = Number(b[3]), c = Number(b[4]), v = Number(b[5] || 0);
         const buyRatio = h > l ? Math.max(0, Math.min(1, (c - l) / (h - l))) : 0.5;
-        const totH = (v / maxVol) * (H - 8);
-        const buyH = totH * buyRatio;
-        const sellH = totH - buyH;
-        ctx.fillStyle = 'rgba(244, 63, 94, 0.8)';
-        ctx.fillRect(x - bw / 2, H - buyH - 2, bw, buyH);
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.75)';
-        ctx.fillRect(x - bw / 2, H - totH - 2, bw, sellH);
+        const totalH = (v / maxVol) * (H - 10);
+        const buyH = totalH * buyRatio;
+        const sellH = totalH - buyH;
+        const x = padL + ((i + 0.5) / totalSlots) * plotW - barW / 2;
+
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.78)';
+        ctx.fillRect(x, H - 4 - totalH, barW, sellH);
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.85)';
+        ctx.fillRect(x, H - 4 - buyH, barW, buyH);
+      });
+    }
+
+    function formatSignedShares(n) {
+      const v = Number(n || 0);
+      if (!isFinite(v) || v === 0) return '0';
+      const sign = v > 0 ? '+' : '-';
+      const abs = Math.abs(v);
+      if (abs >= 10000) return `${sign}${(abs / 10000).toFixed(1)}만`;
+      return `${sign}${Math.round(abs).toLocaleString()}`;
+    }
+
+    function renderInvestorSubChart(s, bars, startIdx, endIdx, totalSlots, padL, padR) {
+      const canvas = document.getElementById('investor-sub-canvas');
+      const sumEl = document.getElementById('inv-latest-summary');
+      if (!canvas) return;
+      const slice = bars.slice(startIdx, endIdx);
+      const dpr = window.devicePixelRatio || 1;
+      const W = Math.max(300, Math.floor(canvas.getBoundingClientRect().width || 640));
+      const H = 84;
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      canvas.style.height = H + 'px';
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const trends = Array.isArray(s.investorTrends) ? s.investorTrends : [];
+      if (!trends.length) {
+        if (sumEl) sumEl.textContent = '';
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '600 11px "Noto Sans KR", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          isKoreanTicker(s.ticker)
+            ? 'KRX 기관·외국인·개인 수급 데이터를 불러오는 중입니다...'
+            : '미국 증시는 일별 기관·외국인·개인 수급 분리 공시를 제공하지 않습니다 (한국 주식 지원)',
+          W / 2,
+          H / 2 + 4
+        );
+        ctx.textAlign = 'left';
+        return;
+      }
+
+      const latest = trends[trends.length - 1];
+      if (sumEl && latest) {
+        sumEl.textContent = `(${latest.date.slice(5)} 기관 ${formatSignedShares(latest.inst)} · 외인 ${formatSignedShares(latest.foreign)} · 개인 ${formatSignedShares(latest.retail)}주)`;
+      }
+
+      const byDate = new Map(trends.map(t => [t.date, t]));
+      let maxAbs = 1;
+      slice.forEach(b => {
+        const t = byDate.get(String(b[0]).slice(0, 10));
+        if (!t) return;
+        maxAbs = Math.max(maxAbs, Math.abs(t.inst || 0), Math.abs(t.foreign || 0), Math.abs(t.retail || 0));
+      });
+
+      const plotW = W - padL - padR;
+      const midY = H / 2;
+      const halfH = (H / 2) - 8;
+
+      // Zero baseline
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, midY);
+      ctx.lineTo(W - padR, midY);
+      ctx.stroke();
+
+      const slotW = plotW / totalSlots;
+      const subBarW = Math.max(1.2, Math.min(4.5, (slotW * 0.78) / 3));
+
+      slice.forEach((b, i) => {
+        const t = byDate.get(String(b[0]).slice(0, 10));
+        if (!t) return;
+        const cx = padL + (i + 0.5) * slotW;
+        const series = [
+          { val: Number(t.inst || 0), col: '#a78bfa', dx: -subBarW },
+          { val: Number(t.foreign || 0), col: '#fb7185', dx: 0 },
+          { val: Number(t.retail || 0), col: '#38bdf8', dx: subBarW }
+        ];
+        series.forEach(sr => {
+          if (!sr.val) return;
+          const bh = Math.max(1.5, (Math.abs(sr.val) / maxAbs) * halfH);
+          ctx.fillStyle = sr.col;
+          if (sr.val > 0) {
+            ctx.fillRect(cx + sr.dx - subBarW / 2, midY - bh, subBarW, bh);
+          } else {
+            ctx.fillRect(cx + sr.dx - subBarW / 2, midY, subBarW, bh);
+          }
+        });
       });
     }
 
@@ -2650,7 +2787,11 @@
       document.getElementById('fp-high').textContent = formatPrice(s.ticker, h);
       document.getElementById('fp-low').textContent = formatPrice(s.ticker, l);
       document.getElementById('fp-close').textContent = formatPrice(s.ticker, c);
-      document.getElementById('fp-extra').textContent = `거래량 ${v.toLocaleString()} · 추정 매수압력 ${buyPct}% / 매도압력 ${100 - buyPct}%`;
+      const invMatch = (s.investorTrends || []).find(t => t.date === String(bar[0]).slice(0, 10));
+      const invTxt = invMatch
+        ? ` · 기관 ${formatSignedShares(invMatch.inst)} / 외인 ${formatSignedShares(invMatch.foreign)} / 개인 ${formatSignedShares(invMatch.retail)}`
+        : '';
+      document.getElementById('fp-extra').textContent = `거래량 ${v.toLocaleString()} · 매수압력 ${buyPct}%${invTxt}`;
 
       popup.classList.remove('hidden');
       renderCharts();
@@ -2768,16 +2909,16 @@
       const targetP = rep.target > 0 ? rep.target : (s.target?.mean || 0);
       const stopP = rep.stop > 0 ? rep.stop : s.low52;
       const gainPct = (s.price > 0 && targetP > 0) ? ((targetP - s.price) / s.price) * 100 : null;
-      const lossPct = (s.price > 0 && stopP > 0) ? ((stopP - s.price) / s.price) * 100 : null;
+      const stopDropPct = (s.price > 0 && stopP > 0) ? ((stopP - s.price) / s.price) * 100 : null;
 
       let rrBadge = `<span class="text-slate-400">목표가/손절가 미설정</span>`;
-      if (gainPct !== null && lossPct !== null) {
+      if (gainPct !== null && stopDropPct !== null) {
         if (gainPct <= 0) {
           rrBadge = `<span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-extrabold">⚠️ 목표가 초과 (${gainPct.toFixed(1)}%)</span>`;
-        } else if (lossPct >= 0) {
+        } else if (stopDropPct >= 0) {
           rrBadge = `<span class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-extrabold">⚠️ 손절가 상회/이탈 확인</span>`;
         } else {
-          const rr = (gainPct / Math.abs(lossPct)).toFixed(2);
+          const rr = (gainPct / Math.abs(stopDropPct)).toFixed(2);
           rrBadge = `<span class="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-black">손익비 1 : ${rr}</span>`;
         }
       }
@@ -2792,54 +2933,87 @@
       const bins = 14;
       const step = Math.max(0.0001, (hi - lo) / bins);
       const volBins = new Array(bins).fill(0);
-      let pvSum = 0, vSum = 0;
+      let pvSum = 0, vSum = 0, profitVol = 0, lossVol = 0;
 
       s252.forEach(c => {
         const typ = (Number(c[2]) + Number(c[3]) + Number(c[4])) / 3;
         const vol = Number(c[5] || 0);
         pvSum += typ * vol;
         vSum += vol;
+        if (typ <= s.price) profitVol += vol;
+        else lossVol += vol;
         const idx = Math.min(bins - 1, Math.max(0, Math.floor((typ - lo) / step)));
         volBins[idx] += vol;
       });
       const vwap1Y = vSum > 0 ? pvSum / vSum : s.price;
       const maxBinVol = Math.max(...volBins, 1);
+      const profitPct = vSum > 0 ? Math.round((profitVol / vSum) * 100) : 0;
+      const lossPct = Math.max(0, 100 - profitPct);
+      const curPosPct = Math.max(2, Math.min(98, ((s.price - lo) / Math.max(0.0001, hi - lo)) * 100));
 
       plBox.innerHTML = `
         <div class="flex items-center justify-between flex-wrap gap-2 text-xs">
-          <div class="font-bold text-slate-300">1년 평균 매입단가(VWAP): <strong class="text-amber-300">${formatPrice(s.ticker, vwap1Y)}</strong></div>
+          <div class="font-bold text-slate-300">
+            1년 평균 매입단가(VWAP): <strong class="text-amber-300">${formatPrice(s.ticker, vwap1Y)}</strong>
+            <span class="ml-2 text-[11px] text-slate-400">(이익 매물 <strong class="text-rose-400">${profitPct}%</strong> · 손실 물린 매물 <strong class="text-sky-400">${lossPct}%</strong>)</span>
+          </div>
           <div>${rrBadge}</div>
         </div>
-        <div class="grid grid-cols-14 gap-1 items-end h-28 p-2.5 rounded-xl bg-slate-950 border border-slate-800" style="display:grid; grid-template-columns:repeat(${bins}, minmax(0, 1fr));">
+        <div id="vp-hover-bar" class="text-[11px] text-slate-400 font-bold flex items-center justify-between">
+          <span>점 기둥을 터치/마우스 오버하면 해당 가격대 매물 비중이 표시됩니다.</span>
+          <span><span class="text-rose-400">● 이익매물(현재가 이하)</span> · <span class="text-sky-400">● 손실매물(현재가 초과)</span></span>
+        </div>
+        <div class="relative h-32 p-2.5 rounded-xl bg-slate-950 border border-slate-800" style="display:grid; grid-template-columns:repeat(${bins}, minmax(0, 1fr)); gap:4px; align-items:end;">
+          <div style="left:${curPosPct}%" class="absolute top-1 bottom-1 w-0.5 bg-amber-300/90 pointer-events-none z-10">
+            <span class="absolute top-0 -translate-x-1/2 px-1.5 py-0.5 rounded bg-amber-300 text-slate-950 font-black text-[9px] whitespace-nowrap">현재가</span>
+          </div>
           ${volBins.map((bv, i) => {
-            const binMid = lo + (i + 0.5) * step;
-            const isLossZone = binMid > s.price;
-            const dots = Math.max(1, Math.round((bv / maxBinVol) * 8));
+            const binLo = lo + i * step;
+            const binHi = binLo + step;
+            const isLossZone = binLo > s.price;
+            const sharePct = ((bv / Math.max(1, vSum)) * 100).toFixed(1);
+            const dots = bv <= 0 ? 0 : Math.max(1, Math.round((bv / maxBinVol) * 8));
+            const hoverTxt = `${formatPrice(s.ticker, binLo)} ~ ${formatPrice(s.ticker, binHi)} 구간 · 1년 누적 거래량 비중 ${sharePct}% (${isLossZone ? '손실·저항 매물' : '이익·지지 매물'})`;
             return `
-              <div class="flex flex-col items-center justify-end h-full gap-0.5" title="${formatPrice(s.ticker, binMid)} 구간 거래량 비중 ${Math.round((bv / maxBinVol) * 100)}%">
+              <div onmouseenter="document.getElementById('vp-hover-bar').innerHTML='<span class=\\'text-white\\'>📍 ${hoverTxt}</span>'" ontouchstart="document.getElementById('vp-hover-bar').innerHTML='<span class=\\'text-white\\'>📍 ${hoverTxt}</span>'" class="flex flex-col items-center justify-end h-full gap-0.5 cursor-pointer">
                 ${Array.from({ length: dots }).map(() => `<span class="w-2 h-2 rounded-full ${isLossZone ? 'bg-sky-400' : 'bg-rose-400'}"></span>`).join('')}
               </div>
             `;
           }).join('')}
         </div>
+        <div class="flex items-center justify-between text-[10px] text-slate-400 font-bold px-1">
+          <span>1년 최저 ${formatPrice(s.ticker, lo)}</span>
+          <span>1년 평단 ${formatPrice(s.ticker, vwap1Y)}</span>
+          <span>1년 최고 ${formatPrice(s.ticker, hi)}</span>
+        </div>
         <div class="grid grid-cols-3 gap-2 text-center text-xs font-extrabold">
-          <div class="p-2 rounded-xl bg-sky-950/30 border border-sky-500/30 text-sky-300">손실·저항 구간 (${formatPrice(s.ticker, stopP)})</div>
-          <div class="p-2 rounded-xl bg-slate-950 border border-slate-800 text-slate-200">현재가 ${formatPrice(s.ticker, s.price)}</div>
-          <div class="p-2 rounded-xl bg-rose-950/30 border border-rose-500/30 text-rose-300">목표·이익 구간 (${formatPrice(s.ticker, targetP)})</div>
+          <div class="p-2 rounded-xl bg-rose-950/30 border border-rose-500/30 text-rose-300">이익·지지 매물 ${profitPct}% (손절 ${formatPrice(s.ticker, stopP)})</div>
+          <div class="p-2 rounded-xl bg-slate-950 border border-amber-500/40 text-amber-300">현재가 ${formatPrice(s.ticker, s.price)}</div>
+          <div class="p-2 rounded-xl bg-sky-950/30 border border-sky-500/30 text-sky-300">손실·저항 매물 ${lossPct}% (목표 ${formatPrice(s.ticker, targetP)})</div>
         </div>
       `;
     }
 
-    function setFactorPeriodMode(mode) {
-      factorPeriodMode = mode;
-      ['ANNUAL', 'QUARTERLY'].forEach(m => {
-        const b = document.getElementById(`fp-mode-${m}`);
-        if (!b) return;
-        b.className = m === mode
-          ? 'px-3 py-1 rounded-lg text-xs font-extrabold bg-emerald-600 text-white'
-          : 'px-3 py-1 rounded-lg text-xs font-extrabold text-slate-400 hover:text-white';
-      });
-      renderFactorHistoryChart();
+    function renderFactorToggleButtons() {
+      const wrap = document.getElementById('factor-toggle-buttons');
+      const leg = document.getElementById('factor-legend-bar');
+      if (!wrap) return;
+      wrap.innerHTML = FACTOR_META.map(m => {
+        const active = activeFactorMetrics.includes(m.key);
+        return `
+          <button type="button" onclick="toggleFactorMetric('${m.key}')" style="${active ? `border-color:${m.color}; color:${m.color}; background:rgba(15,23,42,0.95);` : ''}" class="px-2.5 py-1 rounded-lg border border-slate-800 bg-slate-950 text-xs font-extrabold text-slate-400 hover:text-white transition">
+            ${active ? '✓ ' : ''}${m.label}
+          </button>
+        `;
+      }).join('');
+
+      if (leg) {
+        leg.innerHTML = activeFactorMetrics.map(k => {
+          const m = FACTOR_META.find(x => x.key === k);
+          if (!m) return '';
+          return `<span style="color:${m.color}">● ${m.label}</span>`;
+        }).join('');
+      }
     }
 
     function toggleFactorMetric(key) {
@@ -2854,19 +3028,36 @@
       renderFactorHistoryChart();
     }
 
-    function renderFactorToggleButtons() {
-      const wrap = document.getElementById('factor-toggle-buttons');
-      if (!wrap) return;
-      wrap.innerHTML = FACTOR_META.map(m => {
-        const on = activeFactorMetrics.includes(m.key);
-        return `<button type="button" onclick="toggleFactorMetric('${m.key}')" style="${on ? `border-color:${m.color}; color:${m.color};` : ''}" class="px-2.5 py-1 rounded-lg text-xs font-extrabold border ${on ? 'bg-slate-950' : 'bg-slate-800/70 border-slate-700 text-slate-400'}">${on ? '✓ ' : ''}${m.label}</button>`;
-      }).join('');
+    function setFactorPeriodMode(mode) {
+      factorPeriodMode = mode;
+      factorHoverSlot = -1;
+      ['ANNUAL', 'QUARTERLY'].forEach(m => {
+        const b = document.getElementById(`fp-mode-${m}`);
+        if (b) {
+          b.className = m === mode
+            ? 'px-3 py-1 rounded-lg text-xs font-extrabold bg-emerald-600 text-white'
+            : 'px-3 py-1 rounded-lg text-xs font-extrabold text-slate-400 hover:text-white';
+        }
+      });
+      renderFactorHistoryChart();
+    }
+
+    function labelToYearMonth(lbl, idx, total) {
+      const s = String(lbl || '').trim();
+      const qm = s.match(/^(\d{2})\.([1-4])Q$/);
+      if (qm) {
+        const yr = 2000 + Number(qm[1]);
+        const mo = String(Number(qm[2]) * 3).padStart(2, '0');
+        return `${yr}-${mo}`;
+      }
+      if (/^\d{4}$/.test(s)) return `${s}-12`;
+      if (/^\d{4}-\d{2}/.test(s)) return s.slice(0, 7);
+      return '';
     }
 
     function renderFactorHistoryChart() {
       const s = analyzedStocks.find(x => x.ticker === currentTicker);
       const canvas = document.getElementById('factor-history-canvas');
-      const legend = document.getElementById('factor-legend-bar');
       if (!s || !canvas) return;
 
       const dpr = window.devicePixelRatio || 1;
@@ -2877,67 +3068,105 @@
       canvas.style.height = H + 'px';
       const ctx = canvas.getContext('2d');
       ctx.scale(dpr, dpr);
-      ctx.clearRect(0, 0, W, H);
 
       const monthly = (s.monthlyPrices || []).slice(-60);
-      const slots = Math.max(12, monthly.length);
-      const padL = 52, padR = 24, padT = 22, padB = 24;
+      const rows = factorPeriodMode === 'QUARTERLY'
+        ? (s.quarterlyHistory || []).slice(-20)
+        : (s.history || []).slice(-5);
+
+      const padL = 46, padR = 24, padT = 22, padB = 26;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
-      const slotToX = idx => padL + ((idx + 0.5) / slots) * plotW;
 
-      // Background 60-Month Price Bars
+      if (!rows.length) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '700 12px "Noto Sans KR", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          factorPeriodMode === 'QUARTERLY'
+            ? '분기(20분기) 재무 이력이 아직 수집되지 않았습니다 (Actions 워크플로우 실행 시 자동 보완).'
+            : '연간(5개년) 재무 이력이 없는 종목입니다.',
+          W / 2,
+          H / 2
+        );
+        ctx.textAlign = 'left';
+        lastFactorGeom = null;
+        return;
+      }
+
+      const mCount = Math.max(12, monthly.length || 60);
+      const xOfMonthSlot = mIdx => padL + ((mIdx + 0.5) / mCount) * plotW;
+
       if (monthly.length) {
         const maxM = Math.max(...monthly.map(m => Number(m[1] || 0)), 1);
-        const bw = Math.max(2, (plotW / slots) * 0.58);
-        monthly.forEach((m, i) => {
-          const x = slotToX(i);
-          const bh = (Number(m[1] || 0) / maxM) * (plotH * 0.85);
-          ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
-          ctx.fillRect(x - bw / 2, padT + plotH - bh, bw, bh);
+        const minM = Math.min(...monthly.map(m => Number(m[1] || 0)));
+        const spanM = Math.max(0.01, maxM - minM * 0.85);
+        const bw = Math.max(2, (plotW / mCount) * 0.58);
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+        monthly.forEach((m, idx) => {
+          const val = Number(m[1] || 0);
+          const bh = Math.max(3, ((val - minM * 0.85) / spanM) * (plotH * 0.88));
+          ctx.fillRect(xOfMonthSlot(idx) - bw / 2, padT + plotH - bh, bw, bh);
         });
       }
 
-      const rows = factorPeriodMode === 'QUARTERLY' ? (s.quarterlyHistory || []) : (s.history || []);
-      const mappedRows = rows.map((r, idx) => {
-        const slotPos = rows.length === 1 ? Math.floor(slots / 2) : Math.round(((idx + 0.5) / rows.length) * (slots - 1));
-        return { ...r, slotPos };
-      });
+      const resolveRowSlot = (row, rIdx, totalRows) => {
+        if (monthly.length >= 6) {
+          const ym = labelToYearMonth(row.label, rIdx, totalRows);
+          if (ym) {
+            let best = -1;
+            let bestDiff = Infinity;
+            const targetMs = Date.parse(ym + '-15T00:00:00Z');
+            monthly.forEach((m, mi) => {
+              const ms = Date.parse(String(m[0]).slice(0, 7) + '-15T00:00:00Z');
+              const diff = Math.abs(ms - targetMs);
+              if (diff < bestDiff) { bestDiff = diff; best = mi; }
+            });
+            if (best >= 0) return best;
+          }
+        }
+        return totalRows <= 1 ? (mCount - 1) / 2 : ((rIdx + 0.5) / totalRows) * (mCount - 1);
+      };
 
-      if (legend) {
-        legend.innerHTML = activeFactorMetrics.map(k => {
-          const meta = FACTOR_META.find(m => m.key === k);
-          return `<span style="color:${meta.color}">● ${meta.label}</span>`;
-        }).join('');
-      }
+      const mappedRows = rows.map((r, idx) => ({
+        row: r,
+        rIdx: idx,
+        slot: resolveRowSlot(r, idx, rows.length),
+        x: xOfMonthSlot(resolveRowSlot(r, idx, rows.length))
+      }));
 
-      let drawnSeriesCount = 0;
-      activeFactorMetrics.forEach((key, fIdx) => {
-        const meta = FACTOR_META.find(m => m.key === key);
-        const pts = mappedRows.filter(r => r[key] !== null && r[key] !== undefined && isFinite(Number(r[key])));
+      activeFactorMetrics.forEach((mKey, mIdx) => {
+        const meta = FACTOR_META.find(x => x.key === mKey);
+        if (!meta) return;
+
+        const pts = mappedRows
+          .map(mr => ({ ...mr, val: mr.row[mKey] !== null && mr.row[mKey] !== undefined ? Number(mr.row[mKey]) : null }))
+          .filter(p => p.val !== null && isFinite(p.val));
         if (!pts.length) return;
-        drawnSeriesCount++;
 
-        let minV = Math.min(...pts.map(p => Number(p[key])));
-        let maxV = Math.max(...pts.map(p => Number(p[key])));
+        let minV = Math.min(...pts.map(p => p.val));
+        let maxV = Math.max(...pts.map(p => p.val));
         if (minV < 0 && maxV > 0) {
-          // keep zero inside range
+          const pad = (maxV - minV) * 0.12;
+          minV -= pad;
+          maxV += pad;
         } else if (Math.abs(maxV - minV) < Math.max(0.5, Math.abs(maxV) * 0.15)) {
           const mid = (maxV + minV) / 2;
-          const pad = Math.max(1, Math.abs(mid) * 0.25);
+          const pad = Math.max(0.5, Math.abs(mid) * 0.25);
           minV = mid - pad;
           maxV = mid + pad;
         } else {
-          const sp = maxV - minV;
-          minV -= sp * 0.15;
-          maxV += sp * 0.15;
+          const pad = (maxV - minV) * 0.14;
+          minV -= pad;
+          maxV += pad;
         }
+
         const valToY = v => padT + ((maxV - v) / Math.max(0.0001, maxV - minV)) * plotH;
 
         if (minV < 0 && maxV > 0) {
           const y0 = valToY(0);
           ctx.save();
-          ctx.setLineDash([3, 3]);
+          ctx.setLineDash([4, 4]);
           ctx.strokeStyle = 'rgba(244, 63, 94, 0.45)';
           ctx.beginPath();
           ctx.moveTo(padL, y0);
@@ -2946,8 +3175,8 @@
           ctx.restore();
         }
 
-        if (fIdx === 0) {
-          ctx.fillStyle = '#94a3b8';
+        if (mIdx === 0) {
+          ctx.fillStyle = '#64748b';
           ctx.font = '600 10px Inter, sans-serif';
           [minV, (minV + maxV) / 2, maxV].forEach(tv => {
             ctx.fillText(formatFactorPointVal(s.ticker, meta, tv), 4, valToY(tv) + 3);
@@ -2958,90 +3187,98 @@
         ctx.lineWidth = 2;
         ctx.beginPath();
         pts.forEach((p, idx) => {
-          const x = slotToX(p.slotPos);
-          const y = valToY(Number(p[key]));
-          if (idx === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
+          const y = valToY(p.val);
+          if (idx === 0) ctx.moveTo(p.x, y);
+          else ctx.lineTo(p.x, y);
         });
         ctx.stroke();
 
         pts.forEach((p, idx) => {
-          const x = slotToX(p.slotPos);
-          const y = valToY(Number(p[key]));
+          const y = valToY(p.val);
           ctx.fillStyle = meta.color;
           ctx.beginPath();
-          ctx.arc(x, y, 4, 0, Math.PI * 2);
+          ctx.arc(p.x, y, pts.length > 10 ? 3.2 : 4.2, 0, Math.PI * 2);
           ctx.fill();
 
           if (pts.length <= 6 || idx === 0 || idx === pts.length - 1 || idx % 4 === 0) {
+            ctx.fillStyle = meta.color;
             ctx.font = `700 ${uiPrefs.fsFactor || 11}px Inter, sans-serif`;
-            ctx.fillText(formatFactorPointVal(s.ticker, meta, p[key]), Math.max(padL, x - 18), fIdx % 2 === 0 ? y - 8 : y + 15);
+            const lbl = formatFactorPointVal(s.ticker, meta, p.val);
+            ctx.fillText(lbl, p.x - 16, mIdx % 2 === 0 ? y - 7 : y + 15);
           }
         });
       });
 
-      if (drawnSeriesCount === 0) {
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '700 12px "Noto Sans KR", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(
-          !isFullDbLoaded
-            ? '전체 5년·20분기 재무 DB를 수신하는 중입니다...'
-            : '해당 종목의 재무제표 시계열이 수집 대기 중입니다 (다음 Actions 실행 시 자동 반영)',
-          W / 2,
-          H / 2
-        );
-        ctx.textAlign = 'left';
-      }
-
+      ctx.fillStyle = '#64748b';
+      ctx.font = '600 10px Inter, sans-serif';
       if (monthly.length) {
-        ctx.fillStyle = '#64748b';
-        ctx.font = '600 10px Inter, sans-serif';
-        [0, Math.floor(monthly.length / 2), monthly.length - 1].forEach(idx => {
-          if (monthly[idx]) ctx.fillText(monthly[idx][0].slice(2), slotToX(idx) - 14, H - 6);
+        [0, Math.floor((monthly.length - 1) / 2), monthly.length - 1].forEach(mi => {
+          if (monthly[mi]) {
+            ctx.fillText(String(monthly[mi][0]).slice(2, 7), xOfMonthSlot(mi) - 14, H - 7);
+          }
         });
       }
 
-      lastFactorGeom = { padL, plotW, slots, mappedRows, monthly, ticker: s.ticker };
+      if (factorHoverSlot >= 0 && factorHoverSlot < mappedRows.length) {
+        const cur = mappedRows[factorHoverSlot];
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.7)';
+        ctx.beginPath();
+        ctx.moveTo(cur.x, padT);
+        ctx.lineTo(cur.x, padT + plotH);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      lastFactorGeom = { mappedRows, ticker: s.ticker };
     }
 
     function bindFactorChartEvents() {
       const canvas = document.getElementById('factor-history-canvas');
       const tip = document.getElementById('factor-hover-tooltip');
-      if (!canvas || !tip) return;
+      if (!canvas) return;
 
-      const onMove = clientX => {
+      const updateFactorHover = clientX => {
         if (!lastFactorGeom || !lastFactorGeom.mappedRows.length) return;
         const rect = canvas.getBoundingClientRect();
-        const relX = clientX - rect.left - lastFactorGeom.padL;
-        const slot = Math.round((relX / lastFactorGeom.plotW) * lastFactorGeom.slots);
-        let best = null, bestDist = Infinity;
-        lastFactorGeom.mappedRows.forEach(r => {
-          const d = Math.abs(r.slotPos - slot);
-          if (d < bestDist) { bestDist = d; best = r; }
+        const relX = clientX - rect.left;
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        lastFactorGeom.mappedRows.forEach((mr, idx) => {
+          const d = Math.abs(mr.x - relX);
+          if (d < bestDist) { bestDist = d; bestIdx = idx; }
         });
-        if (!best || bestDist > 5) {
-          tip.classList.add('hidden');
-          return;
+        factorHoverSlot = bestIdx;
+        const targetRow = lastFactorGeom.mappedRows[bestIdx].row;
+        if (tip) {
+          const lines = activeFactorMetrics.map(k => {
+            const m = FACTOR_META.find(x => x.key === k);
+            if (!m) return '';
+            const valStr = formatFactorPointVal(lastFactorGeom.ticker, m, targetRow[k]);
+            return `<div style="color:${m.color}" class="font-extrabold">${m.label}: ${valStr}</div>`;
+          }).join('');
+          tip.innerHTML = `<div class="font-black text-white border-b border-slate-800 pb-1 mb-1">기준기: ${targetRow.label || '-'}</div>${lines}`;
+          tip.classList.remove('hidden');
         }
-        const mBar = lastFactorGeom.monthly[best.slotPos];
-        const lines = activeFactorMetrics.map(k => {
-          const meta = FACTOR_META.find(m => m.key === k);
-          return `<div style="color:${meta.color}">● ${meta.label}: <strong>${formatFactorPointVal(lastFactorGeom.ticker, meta, best[k])}</strong></div>`;
-        }).join('');
-        tip.innerHTML = `
-          <div class="font-black text-white border-b border-slate-800 pb-1 mb-1">${best.label} ${mBar ? `· 월말주가 ${formatPrice(lastFactorGeom.ticker, mBar[1])}` : ''}</div>
-          ${lines}
-        `;
-        tip.classList.remove('hidden');
+        renderFactorHistoryChart();
       };
 
-      canvas.addEventListener('mousemove', e => onMove(e.clientX));
-      canvas.addEventListener('touchstart', e => { if (e.touches[0]) onMove(e.touches[0].clientX); }, { passive: true });
-      canvas.addEventListener('mouseleave', () => tip.classList.add('hidden'));
+      canvas.addEventListener('mousemove', e => updateFactorHover(e.clientX));
+      canvas.addEventListener('mouseleave', () => {
+        factorHoverSlot = -1;
+        if (tip) tip.classList.add('hidden');
+        renderFactorHistoryChart();
+      });
+      canvas.addEventListener('touchstart', e => {
+        if (e.touches[0]) updateFactorHover(e.touches[0].clientX);
+      }, { passive: true });
+      canvas.addEventListener('touchmove', e => {
+        if (e.touches[0]) updateFactorHover(e.touches[0].clientX);
+      }, { passive: true });
     }
 
-    function setBuybackFilter(side) {
+    function setBuybackSideFilter(side) {
       buybackSideFilter = side;
       const s = analyzedStocks.find(x => x.ticker === currentTicker);
       if (s) renderBuybackBox(s);
@@ -3050,28 +3287,35 @@
     function renderBuybackBox(s) {
       const box = document.getElementById('detail-buyback-box');
       if (!box) return;
-      const all = s.buybacks || [];
-      const filtered = buybackSideFilter === 'ALL' ? all : all.filter(b => b.side === buybackSideFilter);
+      const all = Array.isArray(s.buybacks) ? s.buybacks : [];
+      const filtered = all.filter(b => buybackSideFilter === 'ALL' || b.side === buybackSideFilter);
 
-      box.innerHTML = `
-        <div class="space-y-2.5 text-xs">
-          <div class="flex items-center gap-1.5">
-            ${[['ALL', `전체 (${all.length})`], ['BUY', '매입'], ['SELL', '매도']].map(([k, lbl]) => `
-              <button onclick="setBuybackFilter('${k}')" class="px-2.5 py-1 rounded-lg font-extrabold ${buybackSideFilter === k ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300'}">${lbl}</button>
-            `).join('')}
-          </div>
-          ${filtered.length ? filtered.map(b => `
-            <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
-              <div class="min-w-0">
-                <span class="px-1.5 py-0.5 rounded text-[10px] font-black ${b.side === 'BUY' ? 'bg-rose-500/20 text-rose-300' : 'bg-sky-500/20 text-sky-300'} mr-1.5">${b.side === 'BUY' ? '매입' : '매도'}</span>
-                <span class="font-bold text-slate-100">${b.who}</span>
-                <div class="text-[10px] text-slate-400 mt-0.5">${b.when || '-'}</div>
-              </div>
-              <div class="font-black text-white shrink-0">${b.amount ? formatAmountCompact(s.ticker, b.amount, true) : '공시 접수'}</div>
-            </div>
-          `).join('') : `<div class="text-slate-400 py-2">표시할 자사주·내부자 거래 내역이 없습니다.</div>`}
+      const filterBar = `
+        <div class="flex items-center gap-1.5 mb-2.5 text-xs">
+          ${[['ALL', `전체 (${all.length})`], ['BUY', '매입'], ['SELL', '매도']].map(([k, lbl]) => `
+            <button type="button" onclick="setBuybackSideFilter('${k}')" class="px-2.5 py-1 rounded-lg font-extrabold ${buybackSideFilter === k ? 'bg-blue-600 text-white' : 'bg-slate-950 text-slate-400 hover:text-white'}">${lbl}</button>
+          `).join('')}
         </div>
       `;
+
+      if (!filtered.length) {
+        box.innerHTML = `${filterBar}<div class="text-xs text-slate-400">표시할 자사주·내부자 거래 내역이 없습니다.</div>`;
+        return;
+      }
+
+      box.innerHTML = `${filterBar}<div class="space-y-2 text-xs">${filtered.map(b => {
+        const isBuy = b.side === 'BUY';
+        const amtTxt = b.amount ? formatAmountCompact(s.ticker, b.amount, false) : '-';
+        return `
+          <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="font-bold text-slate-100 truncate"><span class="${isBuy ? 'text-rose-400' : 'text-sky-400'} font-black">[${b.kind || (isBuy ? '매입' : '매도')}]</span> ${b.who || '-'}</div>
+              <div class="text-[10px] text-slate-400 mt-0.5">${b.when || '-'}</div>
+            </div>
+            <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 font-extrabold text-slate-200 shrink-0">${amtTxt}</span>
+          </div>
+        `;
+      }).join('')}</div>`;
     }
 
     function bindChartEvents() {
@@ -3240,6 +3484,41 @@
 
       if (manual) {
         showToast(quoteUpdated ? `${s.name} 최신 시세가 반영되었습니다.` : `⚠️ ${s.name} 실시간 시세 응답 지연 (DB 종가 유지)`);
+      }
+
+      // Fetch real-time Foreign / Institutional / Individual daily net volume for Korean stocks
+      if (isKoreanTicker(s.ticker)) {
+        try {
+          const krCode = s.ticker.split('.')[0];
+          const nUrl = `https://m.stock.naver.com/api/stock/${krCode}/integration`;
+          const nRaw = await fetchTextParallelRace(nUrl, 6000);
+          const nJson = JSON.parse(nRaw);
+          const trends = nJson?.dealTrendInfos || [];
+          if (Array.isArray(trends) && trends.length) {
+            const byDt = new Map((s.investorTrends || []).map(x => [x.date, x]));
+            trends.forEach(tr => {
+              const rd = String(tr.bizdate || '').trim();
+              const dtFmt = rd.length === 8 ? `${rd.slice(0, 4)}-${rd.slice(4, 6)}-${rd.slice(6, 8)}` : rd.slice(0, 10);
+              const frgn = Number(String(tr.foreignerPureBuyQuant || '0').replace(/,/g, ''));
+              const inst = Number(String(tr.organPureBuyQuant || '0').replace(/,/g, ''));
+              const indivRaw = tr.individualPureBuyQuant !== undefined
+                ? Number(String(tr.individualPureBuyQuant).replace(/,/g, ''))
+                : -(frgn + inst);
+              if (dtFmt && (isFinite(frgn) || isFinite(inst))) {
+                byDt.set(dtFmt, {
+                  date: dtFmt,
+                  foreign: Math.round(isFinite(frgn) ? frgn : 0),
+                  inst: Math.round(isFinite(inst) ? inst : 0),
+                  retail: Math.round(isFinite(indivRaw) ? indivRaw : 0)
+                });
+              }
+            });
+            s.investorTrends = Array.from(byDt.values()).sort((a, b) => a.date.localeCompare(b.date)).slice(-60);
+            if (currentTab === 'DETAIL' && currentTicker === s.ticker) {
+              renderCharts();
+            }
+          }
+        } catch (e) {}
       }
 
       if (!newsList) return;

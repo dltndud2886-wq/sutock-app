@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Sutock v22.2 · 한·미 통합 마켓 인텔리전스 & 차트·스크리너</title>
+  <title>Sutock v22.5 · 한·미 통합 마켓 인텔리전스 & 차트·스크리너</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -102,7 +102,7 @@
         <div class="min-w-0">
           <div class="flex items-center gap-1.5 flex-wrap">
             <span onclick="switchTab('HOME')" class="font-black text-base text-white tracking-tight cursor-pointer">Sutock</span>
-            <span class="text-[11px] font-bold text-blue-400">v22.2</span>
+            <span class="text-[11px] font-bold text-blue-400">v22.5</span>
             <button type="button" onclick="openSyncModal()" id="db-status-badge" title="클릭하여 데이터 수신 상태 및 오류 진단창 열기" class="px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/40 text-blue-300 text-[11px] font-extrabold truncate flex items-center gap-1.5 hover:brightness-110 transition">
               <span class="inline-block w-2 h-2 rounded-full bg-blue-400 animate-ping"></span>
               <span>데이터 수신 중...</span>
@@ -313,7 +313,6 @@
             <span id="collapse-icon-detail-chart" class="text-xs text-slate-400 font-bold">▲</span>
           </div>
           <div id="collapse-body-detail-chart" class="p-3 sm:p-4 space-y-2.5">
-            <!-- Timeframe & Zoom Controls -->
             <div class="flex items-center justify-between flex-wrap gap-2">
               <div class="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
                 <button type="button" onclick="setTimeframe('D')" id="tf-btn-D" class="px-2.5 py-1 rounded-lg text-xs font-extrabold bg-blue-600 text-white">일봉</button>
@@ -333,7 +332,6 @@
               </div>
             </div>
 
-            <!-- Drawing Tools & Subchart Toggles -->
             <div class="flex items-center justify-between flex-wrap gap-2 pt-0.5">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <button type="button" onclick="toggleDrawTool('HLINE')" id="tool-HLINE" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 transition">— 지지·저항선</button>
@@ -352,7 +350,6 @@
               </div>
             </div>
 
-            <!-- Main Candle Canvas + Floating OHLCV Popup -->
             <div class="relative rounded-xl bg-[#070b14] border border-slate-800/90 p-1.5">
               <div id="floating-ohlcv-popup" class="hidden absolute top-2.5 left-2.5 z-20 p-2.5 rounded-xl bg-slate-900/95 border border-slate-700 shadow-2xl text-[11px] pointer-events-none backdrop-blur-md space-y-1">
                 <div class="flex items-center justify-between gap-4 border-b border-slate-800 pb-1">
@@ -370,7 +367,6 @@
               <canvas id="main-candle-canvas" class="chart-canvas"></canvas>
             </div>
 
-            <!-- Volume Subchart -->
             <div id="volume-sub-wrap" class="rounded-xl bg-[#070b14] border border-slate-800/90 p-1.5">
               <div class="flex items-center justify-between px-1.5 pb-0.5 text-[10px] font-bold text-slate-400">
                 <span>거래량 압력 분포</span>
@@ -379,7 +375,6 @@
               <canvas id="volume-sub-canvas" class="chart-canvas"></canvas>
             </div>
 
-            <!-- RSI Subchart -->
             <div id="rsi-sub-wrap" class="rounded-xl bg-[#070b14] border border-slate-800/90 p-1.5">
               <div class="flex items-center justify-between px-1.5 pb-0.5 text-[10px] font-bold text-slate-400">
                 <span>상대강도지수 RSI (14)</span>
@@ -487,7 +482,6 @@
 
       <div id="settings-custom-container" class="space-y-4"></div>
 
-      <!-- API Keys Settings -->
       <div class="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
         <div>
           <h3 class="text-sm font-black text-white">🔑 외부 금융 데이터 API 키 연동</h3>
@@ -496,7 +490,6 @@
         <div id="api-settings-list" class="space-y-2 text-xs"></div>
       </div>
 
-      <!-- Backup & Cloud Sync -->
       <div class="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 space-y-3">
         <h3 class="text-sm font-black text-white">💾 클라우드 DB 동기화 & 개인 설정 백업</h3>
         <div class="flex items-center gap-2 flex-wrap">
@@ -698,14 +691,14 @@
       active: false,
       pct: 0,
       startedAt: Date.now(),
-      etaText: '약 3초',
+      etaText: '약 2초',
       errors: [],
       steps: [
-        { id: 'init', label: '1. 초기 화면 & 캐시 준비', status: 'DONE', detail: '완료' },
+        { id: 'init', label: '1. 초기 화면 & 로컬 캐시 복원', status: 'DONE', detail: '완료' },
         { id: 'index', label: '2. 클라우드 경량 인덱스 수신', status: 'RUNNING', detail: '요청 중...' },
-        { id: 'fulldb', label: '3. 전체 5년·20분기 DB 수신', status: 'PENDING', detail: '대기 중' },
-        { id: 'macro', label: '4. 실시간 환율·8대 지수 동기화', status: 'PENDING', detail: '대기 중' },
-        { id: 'news', label: '5. 주요 경제지표·뉴스 수신', status: 'PENDING', detail: '대기 중' }
+        { id: 'macro', label: '3. 실시간 환율·8대 지수 동기화', status: 'PENDING', detail: '대기 중' },
+        { id: 'news', label: '4. 주요 경제지표·뉴스 수신', status: 'PENDING', detail: '대기 중' },
+        { id: 'fulldb', label: '5. 전체 5년·20분기 DB 동기화', status: 'PENDING', detail: '대기 중' }
       ]
     };
 
@@ -1067,12 +1060,34 @@
         lastDate = String(sum.lastDate || TODAY_STR);
       }
 
+      const histArr = f.history || [];
+      const qtrArr = f.quarterlyHistory || [];
+      const latestRow = histArr.length ? histArr[histArr.length - 1] : (qtrArr.length ? qtrArr[qtrArr.length - 1] : {});
+
+      let derivedMonthly = raw.monthlyPrices || [];
+      if (!derivedMonthly.length && cs.length) {
+        const mMap = new Map();
+        cs.forEach(c => mMap.set(String(c[0]).slice(0, 7), Number(c[4] || 0)));
+        derivedMonthly = Array.from(mMap.entries()).slice(-60);
+      }
+
+      let perVal = Number(f.per || latestRow.per || 0);
+      if (perVal <= 0 && price > 0 && Number(latestRow.eps) > 0) {
+        perVal = price / Number(latestRow.eps);
+      }
+
+      let marcapVal = Number(f.marcap || 0);
+      let psrVal = Number(f.psr || latestRow.psr || 0);
+      if (psrVal <= 0 && marcapVal > 0 && Number(latestRow.rev) > 0) {
+        psrVal = marcapVal / Number(latestRow.rev);
+      }
+
       return {
         ticker: tk,
         name: displayName,
         market,
         candles: cs,
-        monthlyPrices: raw.monthlyPrices || [],
+        monthlyPrices: derivedMonthly,
         price,
         prevClose,
         dayPct,
@@ -1083,23 +1098,60 @@
         ret3y,
         lastDate,
         rsiD,
-        per: Number(f.per || 0),
+        per: perVal,
         forwardPe: Number(f.forwardPe || 0),
-        pbr: Number(f.pbr || 0),
-        psr: Number(f.psr || 0),
-        roe: Number(f.roe || 0),
-        opMargin: f.opMargin !== undefined && f.opMargin !== null ? Number(f.opMargin) : null,
-        debtRatio: f.debtRatio !== undefined && f.debtRatio !== null ? Number(f.debtRatio) : null,
+        pbr: Number(f.pbr || latestRow.pbr || 0),
+        psr: psrVal,
+        roe: Number(f.roe || latestRow.roe || 0),
+        opMargin: (f.opMargin !== undefined && f.opMargin !== null) ? Number(f.opMargin) : (latestRow.opMargin ?? null),
+        debtRatio: (f.debtRatio !== undefined && f.debtRatio !== null) ? Number(f.debtRatio) : (latestRow.debtRatio ?? null),
         divYield: Number(f.divYield || 0),
-        marcap: Number(f.marcap || 0),
+        marcap: marcapVal,
         target: f.target || null,
-        history: f.history || [],
-        quarterlyHistory: f.quarterlyHistory || [],
-        buybacks: f.buybacks || []
+        history: histArr,
+        quarterlyHistory: qtrArr,
+        buybacks: f.buybacks || [],
+        news: f.news || raw.news || []
       };
     }
 
-    // ==================== 5. SYNC DIAGNOSTIC HUD & CLOUD DB LOADING ====================
+    // ==================== 5. SYNC DIAGNOSTIC HUD, INDEXEDDB CACHE & CLOUD DB LOADING ====================
+    function idbGetSnapshot(key) {
+      return new Promise(resolve => {
+        try {
+          const req = indexedDB.open('sutock_local_cache_v1', 1);
+          req.onupgradeneeded = () => req.result.createObjectStore('store');
+          req.onerror = () => resolve(null);
+          req.onsuccess = () => {
+            try {
+              const tx = req.result.transaction('store', 'readonly');
+              const g = tx.objectStore('store').get(key);
+              g.onsuccess = () => resolve(g.result || null);
+              g.onerror = () => resolve(null);
+            } catch (e) { resolve(null); }
+          };
+        } catch (e) { resolve(null); }
+      });
+    }
+
+    function idbPutSnapshot(key, value) {
+      return new Promise(resolve => {
+        try {
+          const req = indexedDB.open('sutock_local_cache_v1', 1);
+          req.onupgradeneeded = () => req.result.createObjectStore('store');
+          req.onerror = () => resolve(false);
+          req.onsuccess = () => {
+            try {
+              const tx = req.result.transaction('store', 'readwrite');
+              tx.objectStore('store').put(value, key);
+              tx.oncomplete = () => resolve(true);
+              tx.onerror = () => resolve(false);
+            } catch (e) { resolve(false); }
+          };
+        } catch (e) { resolve(false); }
+      });
+    }
+
     function openSyncModal() {
       syncModalDismissed = false;
       clearTimeout(syncAutoCloseTimer);
@@ -1334,70 +1386,89 @@
       syncTracker.active = true;
       syncTracker.pct = 10;
       syncTracker.startedAt = Date.now();
-      syncTracker.etaText = '약 3~5초';
+      syncTracker.etaText = '약 2초';
       syncTracker.errors = [];
       syncTracker.steps = [
-        { id: 'init', label: '1. 초기 화면 & 캐시 준비', status: 'DONE', detail: '완료' },
-        { id: 'index', label: '2. 클라우드 경량 인덱스 수신', status: 'RUNNING', detail: '수신 중...' },
-        { id: 'fulldb', label: '3. 전체 5년·20분기 DB 수신', status: 'PENDING', detail: '대기 중' },
-        { id: 'macro', label: '4. 실시간 환율·8대 지수 동기화', status: 'PENDING', detail: '대기 중' },
-        { id: 'news', label: '5. 주요 경제지표·뉴스 수신', status: 'PENDING', detail: '대기 중' }
+        { id: 'init', label: '1. 초기 화면 & 로컬 캐시 복원', status: 'RUNNING', detail: '확인 중...' },
+        { id: 'index', label: '2. 클라우드 경량 인덱스 수신', status: 'PENDING', detail: '대기 중' },
+        { id: 'macro', label: '3. 실시간 환율·8대 지수 동기화', status: 'PENDING', detail: '대기 중' },
+        { id: 'news', label: '4. 주요 경제지표·뉴스 수신', status: 'PENDING', detail: '대기 중' },
+        { id: 'fulldb', label: '5. 전체 5년·20분기 DB 동기화', status: 'PENDING', detail: '대기 중' }
       ];
 
       if (manual) openSyncModal();
       renderSyncHud();
 
-      if (!analyzedStocks.length) {
-        analyzedStocks = Object.entries(SAMPLE_RAW_DB).map(([tk, item]) => computeStockAnalytics(tk, item));
-        renderMacroBanner();
-        renderHomeReleases();
-        renderHomeStocks();
-        runScreener();
-        renderWatchlist();
-        updateAlertBarUI();
+      const cachedFull = await idbGetSnapshot('full_db_snapshot');
+      if (cachedFull && cachedFull.stocks && Object.keys(cachedFull.stocks).length) {
+        applyLoadedDbObject(cachedFull, true);
+        setSyncStep('init', 'DONE', `로컬 캐시 복원 (${analyzedStocks.length}종목)`, 20, '약 2초');
+      } else {
+        if (!analyzedStocks.length) {
+          analyzedStocks = Object.entries(SAMPLE_RAW_DB).map(([tk, item]) => computeStockAnalytics(tk, item));
+          renderMacroBanner();
+          renderHomeReleases();
+          renderHomeStocks();
+          runScreener();
+          renderWatchlist();
+          updateAlertBarUI();
+        }
+        setSyncStep('init', 'DONE', '초기 샘플 준비 완료', 20, '약 2초');
       }
 
       checkGithubActionsRunning();
 
-      // Step 2: Fast Lightweight Index
-      let indexErrMsg = '';
+      let remoteIndexMeta = '';
+      setSyncStep('index', 'RUNNING', '수신 중...', 25, '약 1~2초');
       try {
         const idxDb = await fetchAndDecompressGzipJson('./sutock_index.json.gz', (ratio, recv) => {
-          setSyncStep('index', 'RUNNING', `${Math.round(recv / 1024)}KB 수신중`, 15 + ratio * 20, '약 2~4초');
+          setSyncStep('index', 'RUNNING', `${Math.round(recv / 1024)}KB 수신중`, 25 + ratio * 15, '약 1~2초');
         });
-        applyLoadedDbObject(idxDb, false);
-        setSyncStep('index', 'DONE', `${analyzedStocks.length}종목 요약 완료`, 35, '약 2초');
+        const idxCount = Object.keys(idxDb.stocks || {}).length;
+        remoteIndexMeta = `${idxDb.updated_at || ''}|${idxCount}`;
+        if (!isFullDbLoaded) {
+          applyLoadedDbObject(idxDb, false);
+        } else {
+          if (idxDb.macro) syncMacroIndicesFromDb(idxDb.macro);
+          if (Array.isArray(idxDb.releases) && idxDb.releases.length) macroReleases = idxDb.releases;
+          renderMacroBanner();
+          renderHomeReleases();
+        }
+        setSyncStep('index', 'DONE', `${idxCount}종목 (${idxDb.updated_at || TODAY_STR})`, 40, '약 1초');
       } catch (e) {
-        indexErrMsg = `경량 인덱스 수신 지연: ${e.message}`;
-        setSyncStep('index', 'RUNNING', '전체 DB로 전환 중...', 30, '약 2초');
+        setSyncStep('index', 'DONE', '전체 DB 모드로 진행', 35, '약 2초');
       }
 
-      // Step 3: Full 5Y + 20Q Database with Real Byte Progress & ETA
-      setSyncStep('fulldb', 'RUNNING', '다운로드 시작...', 40, '약 2초');
-      try {
-        const fullDb = await fetchAndDecompressGzipJson('./sutock_db.json.gz', (ratio, recv, total, remSec) => {
-          const mbRecv = (recv / (1024 * 1024)).toFixed(1);
-          const mbTot = total > 0 ? ` / ${(total / (1024 * 1024)).toFixed(1)}MB` : 'MB';
-          setSyncStep('fulldb', 'RUNNING', `${mbRecv}${mbTot} (${Math.round(ratio * 100)}%)`, 40 + ratio * 35, `약 ${remSec}초`);
-        });
-        applyLoadedDbObject(fullDb, true);
-        setSyncStep('fulldb', 'DONE', `${analyzedStocks.length}종목 (${fullDb.updated_at || TODAY_STR})`, 78, '약 1초');
-        if (indexErrMsg) {
-          setSyncStep('index', 'DONE', '전체 DB로 대체 완료', 78, '약 1초');
-        }
-      } catch (e) {
-        if (indexErrMsg) {
-          setSyncStep('index', 'ERR', '경량 인덱스 미생성', 75, '약 1초', indexErrMsg);
-        }
-        setSyncStep('fulldb', 'ERR', '전체 DB 수신 실패', 75, '약 1초', `전체 DB(sutock_db.json.gz) 수신 오류: ${e.message}`);
-      }
-
-      // Step 4 & 5: Live FX + 8 Macro Indices + Live Macro News
-      setSyncStep('macro', 'RUNNING', '실시간 환율·지수 조회중...', 82, '약 1초');
+      setSyncStep('macro', 'RUNNING', '실시간 환율·지수 조회중...', 45, '약 1초');
       await fetchLiveMacroBanner();
 
-      setSyncStep('news', 'RUNNING', '경제지표·헤드라인 수신중...', 92, '약 1초');
+      setSyncStep('news', 'RUNNING', '경제지표·헤드라인 수신중...', 62, '약 1초');
       await fetchLiveMacroReleases();
+
+      const cachedMeta = cachedFull ? `${cachedFull.updated_at || ''}|${Object.keys(cachedFull.stocks || {}).length}` : '';
+      const isCacheFresh = !manual && cachedFull && remoteIndexMeta && cachedMeta === remoteIndexMeta;
+
+      if (isCacheFresh) {
+        setSyncStep('fulldb', 'DONE', `최신 캐시 유지 (${analyzedStocks.length}종목 · ${cachedFull.updated_at})`, 100, '완료');
+      } else {
+        setSyncStep('fulldb', 'RUNNING', '다운로드 시작...', 72, '약 2초');
+        try {
+          const fullDb = await fetchAndDecompressGzipJson('./sutock_db.json.gz', (ratio, recv, total, remSec) => {
+            const mbRecv = (recv / (1024 * 1024)).toFixed(1);
+            const mbTot = total > 0 ? ` / ${(total / (1024 * 1024)).toFixed(1)}MB` : 'MB';
+            setSyncStep('fulldb', 'RUNNING', `${mbRecv}${mbTot} (${Math.round(ratio * 100)}%)`, 72 + ratio * 26, `약 ${remSec}초`);
+          });
+          applyLoadedDbObject(fullDb, true);
+          await idbPutSnapshot('full_db_snapshot', fullDb);
+          setSyncStep('fulldb', 'DONE', `${analyzedStocks.length}종목 (${fullDb.updated_at || TODAY_STR})`, 100, '완료');
+        } catch (e) {
+          if (cachedFull && cachedFull.stocks) {
+            setSyncStep('fulldb', 'DONE', `로컬 캐시 사용 (${analyzedStocks.length}종목)`, 100, '완료');
+          } else {
+            setSyncStep('fulldb', 'ERR', '전체 DB 수신 실패', 100, '완료', `전체 DB(sutock_db.json.gz) 수신 오류: ${e.message}`);
+          }
+        }
+      }
 
       syncTracker.active = false;
       syncTracker.pct = 100;
@@ -1408,37 +1479,111 @@
         syncAutoCloseTimer = setTimeout(() => {
           const m = document.getElementById('data-sync-modal');
           if (m && !m.classList.contains('hidden')) m.classList.add('hidden');
-        }, 1200);
+        }, 1000);
       } else {
         openSyncModal();
       }
     }
 
-    // ==================== 6. MULTI-PROXY RESILIENT FETCH, MACRO BANNER & RELEASES ====================
-    async function fetchTextWithProxyFallback(targetUrl, timeoutMs = 6000) {
-      const proxies = [
-        u => `https://corsproxy.io/?${encodeURIComponent(u)}`,
-        u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`
-      ];
-      let lastErr = '프록시 응답 없음';
-      for (const buildUrl of proxies) {
-        const ctrl = new AbortController();
-        const tid = setTimeout(() => ctrl.abort(), timeoutMs);
-        try {
-          const res = await fetch(buildUrl(targetUrl), { signal: ctrl.signal, cache: 'no-store' });
-          clearTimeout(tid);
-          if (!res.ok) {
-            lastErr = `HTTP ${res.status}`;
-            continue;
-          }
-          const txt = await res.text();
-          if (txt && txt.trim().length > 10) return txt;
-        } catch (err) {
-          clearTimeout(tid);
-          lastErr = err.name === 'AbortError' ? '시간 초과(Timeout)' : (err.message || '네트워크 오류');
+    // ==================== 6. 4-WAY PARALLEL RACE FETCH, MACRO BANNER & RELEASES ====================
+    async function fetchTextParallelRace(targetUrl, timeoutMs = 8000) {
+      const enc = encodeURIComponent(targetUrl);
+      const builders = [
+        async () => {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+          try {
+            const r = await fetch(`https://api.allorigins.win/get?url=${enc}`, { signal: ctrl.signal, cache: 'no-store' });
+            clearTimeout(tid);
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const j = await r.json();
+            if (!j || !j.contents || j.contents.trim().length < 15) throw new Error('empty');
+            return j.contents;
+          } catch (e) { clearTimeout(tid); throw e; }
+        },
+        async () => {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+          try {
+            const r = await fetch(`https://api.codetabs.com/v1/proxy?quest=${enc}`, { signal: ctrl.signal, cache: 'no-store' });
+            clearTimeout(tid);
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const txt = await r.text();
+            if (!txt || txt.trim().length < 15) throw new Error('empty');
+            return txt;
+          } catch (e) { clearTimeout(tid); throw e; }
+        },
+        async () => {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), timeoutMs);
+          try {
+            const r = await fetch(`https://corsproxy.io/?${enc}`, { signal: ctrl.signal, cache: 'no-store' });
+            clearTimeout(tid);
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const txt = await r.text();
+            if (!txt || txt.trim().length < 15) throw new Error('empty');
+            return txt;
+          } catch (e) { clearTimeout(tid); throw e; }
         }
+      ];
+
+      try {
+        return await Promise.any(builders.map(fn => fn()));
+      } catch (aggErr) {
+        throw new Error('외부 피드 응답 지연(Timeout)');
       }
-      throw new Error(lastErr);
+    }
+
+    async function fetchRssItemsParallel(rssUrl, limit = 6) {
+      const enc = encodeURIComponent(rssUrl);
+      const parseXml = xmlTxt => {
+        const doc = new DOMParser().parseFromString(xmlTxt, 'text/xml');
+        return Array.from(doc.querySelectorAll('item'))
+          .map(it => {
+            const title = (it.querySelector('title')?.textContent || '').trim();
+            const link = (it.querySelector('link')?.textContent || '#').trim();
+            const pubRaw = (it.querySelector('pubDate')?.textContent || '').trim();
+            const pubMs = pubRaw ? Date.parse(pubRaw) : 0;
+            const pubLabel = pubMs > 0
+              ? new Date(pubMs).toLocaleDateString('ko-KR', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+              : pubRaw.slice(0, 16);
+            return { title, link, pubMs, pubLabel };
+          })
+          .filter(x => x.title)
+          .sort((a, b) => b.pubMs - a.pubMs)
+          .slice(0, limit);
+      };
+
+      const raceTasks = [
+        // Direct CORS-enabled rss2json API (Fastest, no proxy hop!)
+        (async () => {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), 7500);
+          try {
+            const r = await fetch(`https://api.rss2json.com/v1/api.json?rss_url=${enc}`, { signal: ctrl.signal, cache: 'no-store' });
+            clearTimeout(tid);
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const j = await r.json();
+            if (j.status !== 'ok' || !Array.isArray(j.items) || !j.items.length) throw new Error('empty');
+            return j.items.slice(0, limit).map(it => {
+              const pubMs = it.pubDate ? Date.parse(it.pubDate.replace(' ', 'T') + 'Z') : 0;
+              const pubLabel = pubMs > 0
+                ? new Date(pubMs).toLocaleDateString('ko-KR', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+                : String(it.pubDate || '').slice(0, 16);
+              return { title: (it.title || '').trim(), link: it.link || '#', pubMs, pubLabel };
+            }).filter(x => x.title);
+          } catch (e) { clearTimeout(tid); throw e; }
+        })(),
+        // Parallel XML proxy race
+        (async () => {
+          const xml = await fetchTextParallelRace(rssUrl, 8000);
+          const arr = parseXml(xml);
+          if (!arr.length) throw new Error('empty xml');
+          return arr;
+        })()
+      ];
+
+      return await Promise.any(raceTasks);
     }
 
     function renderMacroBanner() {
@@ -1461,7 +1606,6 @@
     async function fetchLiveMacroBanner() {
       renderMacroBanner();
 
-      // 1) Direct CORS-enabled Spot USD/KRW FX API (No proxy required)
       try {
         const fxRes = await fetch('https://open.er-api.com/v6/latest/USD', { cache: 'no-store' });
         if (fxRes.ok) {
@@ -1487,7 +1631,6 @@
         }
       } catch (e) {}
 
-      // 2) Live Yahoo Finance Quotes for all 8 Global Indices via Multi-Proxy Fallback
       const yahooMap = [
         { id: 'SPX', sym: '^GSPC' },
         { id: 'NDX', sym: '^IXIC' },
@@ -1499,34 +1642,30 @@
         { id: 'WTI', sym: 'CL=F' }
       ];
 
-      for (let i = 0; i < yahooMap.length; i += 4) {
-        const chunk = yahooMap.slice(i, i + 4);
-        await Promise.allSettled(chunk.map(async item => {
-          try {
-            const yUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(item.sym)}?interval=1d&range=5d`;
-            const rawTxt = await fetchTextWithProxyFallback(yUrl, 5500);
-            const j = JSON.parse(rawTxt);
-            const meta = j?.chart?.result?.[0]?.meta;
-            const price = Number(meta?.regularMarketPrice || 0);
-            const prev = Number(meta?.chartPreviousClose || meta?.previousClose || price);
-            if (price > 0) {
-              if (item.id === 'USDKRW' && !(price > 900 && price < 2500)) return;
-              const idx = macroIndices.findIndex(m => m.id === item.id);
-              if (idx >= 0) {
-                const dp = prev > 0 ? ((price - prev) / prev) * 100 : 0;
-                macroIndices[idx].value = macroIndices[idx].fmt(price);
-                macroIndices[idx].change = `${dp >= 0 ? '+' : ''}${dp.toFixed(2)}%`;
-                macroIndices[idx].up = dp >= 0;
-                if (item.id === 'USDKRW') {
-                  currentUsdKrwRate = price;
-                  renderHomeStocks();
-                }
+      await Promise.allSettled(yahooMap.map(async item => {
+        try {
+          const yUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(item.sym)}?interval=1d&range=5d`;
+          const rawTxt = await fetchTextParallelRace(yUrl, 6500);
+          const j = JSON.parse(rawTxt);
+          const meta = j?.chart?.result?.[0]?.meta;
+          const price = Number(meta?.regularMarketPrice || 0);
+          const prev = Number(meta?.chartPreviousClose || meta?.previousClose || price);
+          if (price > 0) {
+            if (item.id === 'USDKRW' && !(price > 900 && price < 2500)) return;
+            const idx = macroIndices.findIndex(m => m.id === item.id);
+            if (idx >= 0) {
+              const dp = prev > 0 ? ((price - prev) / prev) * 100 : 0;
+              macroIndices[idx].value = macroIndices[idx].fmt(price);
+              macroIndices[idx].change = `${dp >= 0 ? '+' : ''}${dp.toFixed(2)}%`;
+              macroIndices[idx].up = dp >= 0;
+              if (item.id === 'USDKRW') {
+                currentUsdKrwRate = price;
+                renderHomeStocks();
               }
             }
-          } catch (e) {}
-        }));
-        renderMacroBanner();
-      }
+          }
+        } catch (e) {}
+      }));
 
       let failedCount = 0;
       macroIndices.forEach(m => {
@@ -1542,12 +1681,12 @@
           'macro',
           'ERR',
           `${8 - failedCount}/8개 수신 (${failedCount}개 지연)`,
-          90,
+          60,
           '약 1초',
-          `일부 글로벌 지수 실시간 조회 지연 (${failedCount}개 항목 프록시 타임아웃)`
+          `일부 글로벌 지수 실시간 조회 지연 (${failedCount}개 항목 응답 지연)`
         );
       } else {
-        setSyncStep('macro', 'DONE', `8/8개 실시간 완료 (1$=${currentUsdKrwRate.toLocaleString()}원)`, 90, '약 1초');
+        setSyncStep('macro', 'DONE', `8/8개 실시간 완료 (1$=${currentUsdKrwRate.toLocaleString()}원)`, 60, '약 1초');
       }
     }
 
@@ -1562,28 +1701,16 @@
       try {
         const q = encodeURIComponent('FOMC 기준금리 OR 한국은행 기준금리 OR 미국 CPI 물가');
         const rssUrl = `https://news.google.com/rss/search?q=${q}&hl=ko&gl=KR&ceid=KR:ko`;
-        const xmlTxt = await fetchTextWithProxyFallback(rssUrl, 4500);
-        const doc = new DOMParser().parseFromString(xmlTxt, 'text/xml');
-        const items = Array.from(doc.querySelectorAll('item'))
-          .map(it => {
-            const title = (it.querySelector('title')?.textContent || '').trim();
-            const pubRaw = (it.querySelector('pubDate')?.textContent || '').trim();
-            const pubMs = pubRaw ? Date.parse(pubRaw) : 0;
-            const dtLabel = pubMs > 0 ? new Date(pubMs).toLocaleDateString('ko-KR', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
-            return { title, pubMs, dtLabel };
-          })
-          .filter(x => x.title && (x.pubMs === 0 || (Date.now() - x.pubMs) < 35 * 86400000))
-          .sort((a, b) => b.pubMs - a.pubMs)
-          .slice(0, 3);
+        const items = await fetchRssItemsParallel(rssUrl, 4);
 
-        if (items.length) {
+        if (items && items.length) {
           macroReleases = [
             { title: '미 연준 FOMC · 한은 기준금리', actual: '4.50% / 2.75%', forecast: '현행 정책금리', date: '공식 기준' },
-            ...items.map(it => ({
+            ...items.slice(0, 3).map(it => ({
               title: it.title,
               actual: '최신 헤드라인',
               forecast: '실시간 뉴스',
-              date: it.dtLabel || '최신'
+              date: it.pubLabel || '최신'
             }))
           ];
           renderHomeReleases();
@@ -1591,7 +1718,7 @@
             tag.textContent = `🟢 실시간 수신완료 (${new Date().toTimeString().slice(0, 5)})`;
             tag.className = 'text-[11px] text-emerald-400 font-bold';
           }
-          setSyncStep('news', 'DONE', '최신 매크로 뉴스 수신 완료', 100, '완료');
+          setSyncStep('news', 'DONE', '최신 매크로 뉴스 수신 완료', 75, '약 1초');
           return;
         }
         throw new Error('수신된 최신 뉴스 항목이 0건입니다.');
@@ -1602,13 +1729,13 @@
             tag.textContent = '🟢 DB 스냅샷 뉴스 표시';
             tag.className = 'text-[11px] text-emerald-400 font-bold';
           }
-          setSyncStep('news', 'DONE', '완료 (DB 스냅샷 사용)', 100, '완료');
+          setSyncStep('news', 'DONE', '완료 (DB 스냅샷 사용)', 75, '약 1초');
         } else {
           if (tag) {
             tag.textContent = '⚠️ 뉴스 수신오류';
             tag.className = 'text-[11px] text-rose-400 font-bold';
           }
-          setSyncStep('news', 'ERR', '뉴스 피드 수신 실패', 100, '완료', `매크로 뉴스 수신 실패: ${e.message}`);
+          setSyncStep('news', 'ERR', '뉴스 피드 수신 실패', 75, '약 1초', `매크로 뉴스 수신 실패: ${e.message}`);
         }
       }
     }
@@ -1930,6 +2057,21 @@
 
       switchTab('DETAIL');
 
+      // Auto-switch factor mode if annual history is empty but quarterly history exists
+      if ((!s.history || !s.history.length) && Array.isArray(s.quarterlyHistory) && s.quarterlyHistory.length) {
+        factorPeriodMode = 'QUARTERLY';
+      } else {
+        factorPeriodMode = 'ANNUAL';
+      }
+      ['ANNUAL', 'QUARTERLY'].forEach(m => {
+        const b = document.getElementById(`fp-mode-${m}`);
+        if (b) {
+          b.className = m === factorPeriodMode
+            ? 'px-3 py-1 rounded-lg text-xs font-extrabold bg-emerald-600 text-white'
+            : 'px-3 py-1 rounded-lg text-xs font-extrabold text-slate-400 hover:text-white';
+        }
+      });
+
       const isFav = favorites.includes(tk);
       const favBtn = document.getElementById('detail-fav-btn');
       if (favBtn) {
@@ -2010,10 +2152,6 @@
       const canvas = document.getElementById('main-candle-canvas');
       if (!s || !canvas) return;
 
-      const ind = getCachedChartIndicators(s, currentTimeframe);
-      const bars = ind.bars;
-      if (!bars.length) return;
-
       const dpr = window.devicePixelRatio || 1;
       const rect = canvas.getBoundingClientRect();
       const W = Math.max(300, Math.floor(rect.width || 640));
@@ -2025,6 +2163,17 @@
       const ctx = canvas.getContext('2d');
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, W, H);
+
+      const ind = getCachedChartIndicators(s, currentTimeframe);
+      const bars = ind.bars;
+      if (!bars.length) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '700 12px "Noto Sans KR", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('전체 5년 일봉 DB를 불러오는 중입니다...', W / 2, H / 2);
+        ctx.textAlign = 'left';
+        return;
+      }
 
       const projTargetOn = !!document.getElementById('target-proj-chk')?.checked;
       const baseVisible = Math.max(24, Math.min(bars.length, Math.round(95 / zoomLevel)));
@@ -2068,7 +2217,6 @@
       const slotToX = slot => padL + ((slot + 0.5) / totalSlots) * plotW;
       lastChartGeom = { padL, padR, padT, padB, plotW, plotH, minP, maxP, startIdx, endIdx, totalSlots, bars };
 
-      // Grid & Right Price Axis
       ctx.strokeStyle = 'rgba(30, 41, 59, 0.75)';
       ctx.lineWidth = 1;
       ctx.font = '600 10px Inter, sans-serif';
@@ -2084,7 +2232,6 @@
         ctx.fillText(lbl, W - padR + 5, y + 3);
       }
 
-      // X-Axis Date Labels
       const tickCount = Math.min(5, slice.length);
       for (let t = 0; t < tickCount; t++) {
         const i = Math.floor((t * (slice.length - 1)) / Math.max(1, tickCount - 1));
@@ -2093,7 +2240,6 @@
         ctx.fillText(String(slice[i][0]).slice(2, 10), Math.max(padL, x - 22), H - 6);
       }
 
-      // Candlesticks
       const candleW = Math.max(2, (plotW / totalSlots) * 0.66);
       slice.forEach((b, i) => {
         const x = slotToX(i);
@@ -2113,7 +2259,6 @@
         ctx.fillRect(x - candleW / 2, yTop, candleW, Math.max(1.5, yBot - yTop));
       });
 
-      // Moving Averages
       const maConfigs = [
         { id: 'ma-chk-5', arr: ind.ma5, col: '#34d399' },
         { id: 'ma-chk-10', arr: ind.ma10, col: '#22d3ee' },
@@ -2137,7 +2282,6 @@
         ctx.stroke();
       });
 
-      // Report Target / Stop / Buy Lines
       const drawLevelLine = (price, color, label) => {
         if (!price || price <= 0) return;
         const y = priceToY(price);
@@ -2160,7 +2304,6 @@
       drawLevelLine(rep.buy1, '#34d399', '1차매수');
       drawLevelLine(rep.buy2, '#fbbf24', '2차매수');
 
-      // Optional Analyst Target Extension Fan
       if (projTargetOn && s.target && s.target.mean > 0 && slice.length) {
         const lastIdx = slice.length - 1;
         const x0 = slotToX(lastIdx);
@@ -2189,7 +2332,6 @@
         });
       }
 
-      // User Saved Drawings (Date-Anchored Trendlines, HLines, Fibs)
       const drawings = savedChartDrawings[s.ticker] || [];
       drawings.forEach(d => {
         if (d.type === 'HLINE') {
@@ -2230,7 +2372,6 @@
         }
       });
 
-      // Hover Crosshair
       if (hoverIdx >= 0 && hoverIdx < slice.length) {
         const hx = slotToX(hoverIdx);
         ctx.save();
@@ -2492,7 +2633,6 @@
         }
       }
 
-      // Compute 1-year (252 trading days) real Volume Profile
       const s252 = (s.candles || []).slice(-252);
       if (!s252.length) {
         plBox.innerHTML = `<div class="text-xs text-slate-400">1년 매물대 계산을 위한 일봉 데이터가 부족합니다.</div>`;
@@ -2588,10 +2728,11 @@
       canvas.style.height = H + 'px';
       const ctx = canvas.getContext('2d');
       ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, W, H);
 
       const monthly = (s.monthlyPrices || []).slice(-60);
       const slots = Math.max(12, monthly.length);
-      const padL = 48, padR = 24, padT = 22, padB = 24;
+      const padL = 52, padR = 24, padT = 22, padB = 24;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
       const slotToX = idx => padL + ((idx + 0.5) / slots) * plotW;
@@ -2621,10 +2762,12 @@
         }).join('');
       }
 
+      let drawnSeriesCount = 0;
       activeFactorMetrics.forEach((key, fIdx) => {
         const meta = FACTOR_META.find(m => m.key === key);
         const pts = mappedRows.filter(r => r[key] !== null && r[key] !== undefined && isFinite(Number(r[key])));
         if (!pts.length) return;
+        drawnSeriesCount++;
 
         let minV = Math.min(...pts.map(p => Number(p[key])));
         let maxV = Math.max(...pts.map(p => Number(p[key])));
@@ -2681,14 +2824,27 @@
           ctx.arc(x, y, 4, 0, Math.PI * 2);
           ctx.fill();
 
-          if (pts.length <= 6 || idx === 0 || idx === pts.length - 1) {
+          if (pts.length <= 6 || idx === 0 || idx === pts.length - 1 || idx % 4 === 0) {
             ctx.font = `700 ${uiPrefs.fsFactor || 11}px Inter, sans-serif`;
             ctx.fillText(formatFactorPointVal(s.ticker, meta, p[key]), Math.max(padL, x - 18), fIdx % 2 === 0 ? y - 8 : y + 15);
           }
         });
       });
 
-      // X-Axis Labels
+      if (drawnSeriesCount === 0) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '700 12px "Noto Sans KR", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          !isFullDbLoaded
+            ? '전체 5년·20분기 재무 DB를 수신하는 중입니다...'
+            : '해당 종목의 재무제표 시계열이 수집 대기 중입니다 (다음 Actions 실행 시 자동 반영)',
+          W / 2,
+          H / 2
+        );
+        ctx.textAlign = 'left';
+      }
+
       if (monthly.length) {
         ctx.fillStyle = '#64748b';
         ctx.font = '600 10px Inter, sans-serif';
@@ -2850,7 +3006,7 @@
       });
     }
 
-    // ==================== 10. REALTIME REGULAR/EXTENDED QUOTE, FINNHUB & NEWS ====================
+    // ==================== 10. REALTIME REGULAR/EXTENDED QUOTE, FINNHUB & 4-WAY PARALLEL NEWS ====================
     function applyLivePriceToStock(s, livePrice, prevClose) {
       if (!s || !isFinite(livePrice) || livePrice <= 0) return;
       s.price = livePrice;
@@ -2905,7 +3061,7 @@
 
       try {
         const yUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s.ticker)}?interval=1d&range=5d&includePrePost=true`;
-        const rawTxt = await fetchTextWithProxyFallback(yUrl, 5500);
+        const rawTxt = await fetchTextParallelRace(yUrl, 6500);
         const j = JSON.parse(rawTxt);
         const meta = j?.chart?.result?.[0]?.meta;
         if (meta) {
@@ -2938,29 +3094,26 @@
       }
 
       if (!newsList) return;
+      const dbStockNews = Array.isArray(s.news) ? s.news : [];
+      if (dbStockNews.length) {
+        if (newsTitleEl) newsTitleEl.innerHTML = `📰 종목별 최신 핵심 뉴스 <span class="ml-1.5 text-[11px] text-emerald-400 font-bold">🟢 DB 저장 뉴스 (${dbStockNews.length}건)</span>`;
+        newsList.innerHTML = dbStockNews.map(it => `
+          <a href="${it.link || '#'}" target="_blank" rel="noopener" class="p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 transition flex flex-col justify-between gap-1">
+            <span class="font-bold text-slate-100 line-clamp-2">${it.title}</span>
+            <span class="text-[10px] text-slate-400">${it.pubLabel || ''}</span>
+          </a>
+        `).join('');
+      }
+
       let newsErrReason = '';
       try {
         const q = encodeURIComponent(`${s.name} ${s.ticker}`);
         const rssUrl = `https://news.google.com/rss/search?q=${q}&hl=ko&gl=KR&ceid=KR:ko`;
-        const xmlTxt = await fetchTextWithProxyFallback(rssUrl, 6000);
-        const doc = new DOMParser().parseFromString(xmlTxt, 'text/xml');
-        const items = Array.from(doc.querySelectorAll('item'))
-          .map(it => {
-            const title = (it.querySelector('title')?.textContent || '').trim();
-            const link = (it.querySelector('link')?.textContent || '#').trim();
-            const pubRaw = (it.querySelector('pubDate')?.textContent || '').trim();
-            const pubMs = pubRaw ? Date.parse(pubRaw) : 0;
-            const pubLabel = pubMs > 0
-              ? new Date(pubMs).toLocaleDateString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-              : pubRaw.slice(0, 16);
-            return { title, link, pubMs, pubLabel };
-          })
-          .filter(x => x.title)
-          .sort((a, b) => b.pubMs - a.pubMs)
-          .slice(0, 8);
+        const items = await fetchRssItemsParallel(rssUrl, 8);
 
-        if (items.length) {
-          if (newsTitleEl) newsTitleEl.innerHTML = `📰 종목별 최신 핵심 뉴스 <span class="ml-1.5 text-[11px] text-emerald-400 font-bold">🟢 수신완료 (${items.length}건)</span>`;
+        if (items && items.length) {
+          s.news = items;
+          if (newsTitleEl) newsTitleEl.innerHTML = `📰 종목별 최신 핵심 뉴스 <span class="ml-1.5 text-[11px] text-emerald-400 font-bold">🟢 실시간 수신완료 (${items.length}건)</span>`;
           newsList.innerHTML = items.map(it => `
             <a href="${it.link}" target="_blank" rel="noopener" class="p-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 transition flex flex-col justify-between gap-1">
               <span class="font-bold text-slate-100 line-clamp-2">${it.title}</span>
@@ -2971,7 +3124,7 @@
         }
         newsErrReason = '검색된 최신 기사 없음';
       } catch (e) {
-        newsErrReason = e.message || '프록시 응답 지연';
+        newsErrReason = e.message || '피드 응답 지연';
       }
 
       if (!isKoreanTicker(s.ticker) && finnhubKey) {
@@ -2996,6 +3149,8 @@
           }
         } catch (e) {}
       }
+
+      if (dbStockNews.length) return;
 
       if (newsTitleEl) newsTitleEl.innerHTML = `📰 종목별 최신 핵심 뉴스 <span class="ml-1.5 text-[11px] text-rose-400 font-bold">⚠️ 수신오류</span>`;
       newsList.innerHTML = `

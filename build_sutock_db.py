@@ -15,7 +15,7 @@ import yfinance as yf
 
 try:
     import FinanceDataReader as fdr
-except ImportError:
+except Exception:
     fdr = None
 
 DB_PATH = "sutock_db.json.gz"
@@ -108,7 +108,9 @@ def load_existing_db():
     if os.path.exists(DB_PATH):
         try:
             with gzip.open(DB_PATH, "rt", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
         except Exception as e:
             print("기존 DB 로드 경고:", e)
     return {"updated_at": "", "macro": {}, "releases": [], "stocks": {}}
@@ -353,9 +355,17 @@ def get_val(df, candidates):
 def extract_statement_series(inc_df, bal_df, cf_df, merged_candles, is_quarterly=False):
     if inc_df is None or inc_df.empty:
         return [], []
-    cols = sorted([c for c in inc_df.columns if hasattr(c, "year")], key=lambda x: x)
+    parsed_cols = []
+    for c in inc_df.columns:
+        if hasattr(c, "year") and hasattr(c, "month"):
+            parsed_cols.append((int(c.year), int(c.month), c))
+        else:
+            m = re.match(r"^(\d{4})-(\d{2})", str(c))
+            if m:
+                parsed_cols.append((int(m.group(1)), int(m.group(2)), c))
+    parsed_cols.sort(key=lambda x: (x[0], x[1]))
     limit = 20 if is_quarterly else 5
-    cols = cols[-limit:]
+    parsed_cols = parsed_cols[-limit:]
 
     price_by_period = {}
     for c in merged_candles:
@@ -371,9 +381,8 @@ def extract_statement_series(inc_df, bal_df, cf_df, merged_candles, is_quarterly
 
     rows = []
     buybacks = []
-    for col in cols:
-        yr = int(col.year)
-        q = (int(col.month) - 1) // 3 + 1
+    for yr, mo, col in parsed_cols:
+        q = (mo - 1) // 3 + 1
         lbl = f"{str(yr)[2:]}.{q}Q" if is_quarterly else str(yr)
 
         sub_inc = inc_df[[col]]
@@ -451,7 +460,7 @@ def extract_statement_series(inc_df, bal_df, cf_df, merged_candles, is_quarterly
             "tbv": round(tbv, 2) if tbv is not None else None
         })
 
-        dt_lbl = col.strftime("%Y-%m-%d")
+        dt_lbl = col.strftime("%Y-%m-%d") if hasattr(col, "strftime") else str(col)[:10]
         if repurchase is not None and abs(repurchase) > 0:
             buybacks.append({
                 "who": "기업 자사주 매입·소각 (현금흐름표)",
@@ -533,6 +542,8 @@ def collect_target_tickers(existing_stocks=None):
 
     if isinstance(existing_stocks, dict):
         for tk, item in existing_stocks.items():
+            if not isinstance(item, dict):
+                continue
             if tk not in seen:
                 seen.add(tk)
                 mkt = item.get("market") or ("KR" if (tk.endswith(".KS") or tk.endswith(".KQ")) else "US")
@@ -749,29 +760,29 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
         t_mean = safe_float(info.get("targetMeanPrice"))
         if not target_obj and t_mean is not None and t_mean > 0:
             t_low = safe_float(info.get("targetLowPrice"))
-            t_high = safe_float(info.get("targetHighPrice"))
-            t_cnt = safe_float(info.get("numberOfAnalystOpinions"))
-            target_obj = {
-                "low": round(t_low, 2) if (t_low is not None and t_low > 0) else None,
-                "mean": round(t_mean, 2),
-                "high": round(t_high, 2) if (t_high is not None and t_high > 0) else None,
-                "count": int(t_cnt) if t_cnt is not None else 0
-            }
+        ann_rows, ann_bb = [], []
+        try:
+            ann_rows, ann_bb = extract_statement_series(
+                getattr(tkr, "financials", None),
+                getattr(tkr, "balance_sheet", None),
+                getattr(tkr, "cashflow", None),
+                merged_candles,
+                is_quarterly=False
+            )
+        except Exception:
+            pass
 
-        ann_rows, ann_bb = extract_statement_series(
-            getattr(tkr, "financials", None),
-            getattr(tkr, "balance_sheet", None),
-            getattr(tkr, "cashflow", None),
-            merged_candles,
-            is_quarterly=False
-        )
-        qtr_rows, qtr_bb = extract_statement_series(
-            getattr(tkr, "quarterly_financials", None),
-            getattr(tkr, "quarterly_balance_sheet", None),
-            getattr(tkr, "quarterly_cashflow", None),
-            merged_candles,
-            is_quarterly=True
-        )
+        qtr_rows, qtr_bb = [], []
+        try:
+            qtr_rows, qtr_bb = extract_statement_series(
+                getattr(tkr, "quarterly_financials", None),
+                getattr(tkr, "quarterly_balance_sheet", None),
+                getattr(tkr, "quarterly_cashflow", None),
+                merged_candles,
+                is_quarterly=True
+            )
+        except Exception:
+            pass
 
         merged_ann = merge_statement_history(fund.get("history"), naver_data.get("history") or ann_rows, 5)
         merged_qtr = merge_statement_history(fund.get("quarterlyHistory"), naver_data.get("quarterlyHistory") or qtr_rows, 20)
@@ -923,7 +934,7 @@ def fetch_macro_snapshot():
                     prev_v = safe_float(ser.iloc[-2]) if len(ser) > 1 else cur_v
                     if cur_v is not None and cur_v > 0:
                         chg_pct = ((cur_v - prev_v) / prev_v * 100.0) if (prev_v and prev_v > 0) else 0.0
-                        as_of = ser.index[-1].strftime("%Y-%m-%d") if hasattr(ser.index[-1], "strftime") else ""
+                        as_of = str(ser.index[-1])[:10]
                         macro[k] = {
                             "value": round(cur_v, 2),
                             "changePct": round(chg_pct, 2),
@@ -931,6 +942,60 @@ def fetch_macro_snapshot():
                         }
         except Exception as e:
             print(f"매크로 지수 수집 경고 ({k}):", e)
+
+    # Naver Finance fallback for KOSPI / KOSDAQ
+    for k, ncode in [("KOSPI", "KOSPI"), ("KOSDAQ", "KOSDAQ")]:
+        if k in macro:
+            continue
+        try:
+            url = f"https://m.stock.naver.com/api/index/{ncode}/basic"
+            with urlopen(Request(url, headers=WEB_HEADERS), timeout=6) as resp:
+                jd = json.loads(resp.read().decode("utf-8"))
+            val = safe_float(jd.get("closePrice"))
+            chg = safe_float(jd.get("fluctuationsRatio"))
+            if val and val > 0:
+                macro[k] = {
+                    "value": round(val, 2),
+                    "changePct": round(chg, 2) if chg is not None else 0.0,
+                    "asOf": datetime.now().strftime("%Y-%m-%d")
+                }
+        except Exception:
+            pass
+
+    # Stooq CSV fallback for global indices/commodities
+    stooq_map = {"SPX": "^spx", "NDX": "^ndq", "VIX": "vi.f", "US10Y": "10usy.b", "WTI": "cl.f"}
+    for k, ssym in stooq_map.items():
+        if k in macro:
+            continue
+        try:
+            surl = f"https://stooq.com/q/l/?s={ssym}&f=sd2t2ohlcv&h&e=csv"
+            with urlopen(Request(surl, headers=WEB_HEADERS), timeout=6) as resp:
+                lines = resp.read().decode("utf-8", errors="ignore").strip().splitlines()
+            if len(lines) >= 2:
+                cols = lines[1].split(",")
+                open_p = safe_float(cols[3]) if len(cols) > 3 else None
+                close_p = safe_float(cols[6]) if len(cols) > 6 else None
+                if close_p and close_p > 0:
+                    chg = ((close_p - open_p) / open_p * 100.0) if (open_p and open_p > 0) else 0.0
+                    macro[k] = {
+                        "value": round(close_p, 2),
+                        "changePct": round(chg, 2),
+                        "asOf": str(cols[1])[:10] if len(cols) > 1 else ""
+                    }
+        except Exception:
+            pass
+
+    # Direct FX fallback for USDKRW
+    if "USDKRW" not in macro:
+        try:
+            with urlopen(Request("https://open.er-api.com/v6/latest/USD", headers=WEB_HEADERS), timeout=6) as resp:
+                fx = json.loads(resp.read().decode("utf-8"))
+            krw = safe_float((fx.get("rates") or {}).get("KRW"))
+            if krw and 900 < krw < 2500:
+                macro["USDKRW"] = {"value": round(krw, 2), "changePct": 0.0, "asOf": datetime.now().strftime("%Y-%m-%d")}
+        except Exception:
+            pass
+
     return macro
 
 
@@ -981,14 +1046,16 @@ def main():
     stocks = db.get("stocks", {})
     if isinstance(stocks, list):
         stocks = {s["ticker"]: s for s in stocks if isinstance(s, dict) and s.get("ticker")}
+    elif not isinstance(stocks, dict):
+        stocks = {}
     targets = collect_target_tickers(stocks)
     print(f"총 {len(targets)}개 대상 종목 동기화 시작...")
 
     five_years_ago = (datetime.now() - timedelta(days=1860)).strftime("%Y-%m-%d")
     fourteen_days_ago = (datetime.now() - timedelta(days=14)).strftime("%Y-%m-%d")
 
-    new_targets = [t for t in targets if len(stocks.get(t[0], {}).get("candles", [])) < 100]
-    inc_targets = [t for t in targets if len(stocks.get(t[0], {}).get("candles", [])) >= 100]
+    new_targets = [t for t in targets if len((stocks.get(t[0]) or {}).get("candles") or []) < 100]
+    inc_targets = [t for t in targets if len((stocks.get(t[0]) or {}).get("candles") or []) >= 100]
 
     candle_frames = {}
     if new_targets:
@@ -1009,7 +1076,7 @@ def main():
         if hist is not None and not hist.empty:
             split_detected = False
             for dt_idx, row in hist.iterrows():
-                d_str = dt_idx.strftime("%Y-%m-%d")
+                d_str = str(dt_idx)[:10]
                 c_val = safe_float(row.get("Close"))
                 if c_val is None or c_val <= 0:
                     continue
@@ -1023,7 +1090,7 @@ def main():
                 continue
 
             for dt_idx, row in hist.iterrows():
-                d_str = dt_idx.strftime("%Y-%m-%d")
+                d_str = str(dt_idx)[:10]
                 c_val = safe_float(row.get("Close"))
                 if c_val is None or c_val <= 0:
                     continue
@@ -1068,7 +1135,7 @@ def main():
                 h_val = safe_float(row.get("High")) or c_val
                 l_val = safe_float(row.get("Low")) or c_val
                 v_val = int(safe_float(row.get("Volume")) or 0)
-                new_candles.append([dt_idx.strftime("%Y-%m-%d"), round(o_val, 2), round(h_val, 2), round(l_val, 2), round(c_val, 2), v_val])
+                new_candles.append([str(dt_idx)[:10], round(o_val, 2), round(h_val, 2), round(l_val, 2), round(c_val, 2), v_val])
             merged_candles = sorted(new_candles, key=lambda x: x[0])[-1300:]
             if not merged_candles:
                 continue

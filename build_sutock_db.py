@@ -1,4 +1,5 @@
 import os
+import math
 import json
 import gzip
 import xml.etree.ElementTree as ET
@@ -49,6 +50,34 @@ US_KO_NAMES = {
 }
 
 
+def safe_float(val):
+    """Safely convert scalar or single-element Series/array to finite float or None."""
+    if val is None or isinstance(val, (bool, list, dict)):
+        return None
+    if isinstance(val, pd.Series):
+        if val.empty:
+            return None
+        val = val.iloc[0]
+    try:
+        f = float(val)
+        if math.isnan(f) or math.isinf(f):
+            return None
+        return f
+    except Exception:
+        return None
+
+
+def sanitize_for_json(obj):
+    """Recursively replace NaN/Inf floats with None so json.dump(allow_nan=False) never fails."""
+    if isinstance(obj, float):
+        return None if (math.isnan(obj) or math.isinf(obj)) else obj
+    if isinstance(obj, dict):
+        return {str(k): sanitize_for_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [sanitize_for_json(v) for v in obj]
+    return obj
+
+
 def load_existing_db():
     if os.path.exists(DB_PATH):
         try:
@@ -66,14 +95,9 @@ def get_val(df, candidates):
     for cand in candidates:
         key = idx_map.get(cand.strip().lower())
         if key is not None:
-            val = df.loc[key]
-            if isinstance(val, pd.Series):
-                val = val.iloc[0]
-            if val is not None and not pd.isna(val):
-                try:
-                    return float(val)
-                except Exception:
-                    continue
+            f = safe_float(df.loc[key])
+            if f is not None:
+                return f
     return None
 
 
@@ -87,7 +111,7 @@ def extract_statement_series(inc_df, bal_df, cf_df, merged_candles, is_quarterly
     price_by_period = {}
     for c in merged_candles:
         d_str = str(c[0])
-        p_val = float(c[4])
+        p_val = safe_float(c[4]) or 0.0
         if is_quarterly:
             yr = int(d_str[:4])
             mo = int(d_str[5:7])
@@ -114,7 +138,11 @@ def extract_statement_series(inc_df, bal_df, cf_df, merged_candles, is_quarterly
         net_inc = get_val(sub_inc, ["Net Income", "Net Income Common Stockholders"])
         eps = get_val(sub_inc, ["Diluted EPS", "Basic EPS"])
         sga = get_val(sub_inc, ["Selling General And Administration", "Selling General And Administrative"])
-        shares = get_val(sub_inc, ["Diluted Average Shares", "Basic Average Shares"]) or get_val(sub_bal, ["Ordinary Shares Number", "Share Issued"]) or 0.0
+        shares = (
+            get_val(sub_inc, ["Diluted Average Shares", "Basic Average Shares"])
+            or get_val(sub_bal, ["Ordinary Shares Number", "Share Issued"])
+            or 0.0
+        )
 
         equity = get_val(sub_bal, ["Stockholders Equity", "Total Equity Gross Minority Interest", "Common Stock Equity"])
         total_debt = get_val(sub_bal, ["Total Debt", "Long Term Debt"]) or 0.0
@@ -148,7 +176,7 @@ def extract_statement_series(inc_df, bal_df, cf_df, merged_candles, is_quarterly
         gross_margin = (gross_prof / rev * 100.0) if (gross_prof is not None and rev and rev > 0) else None
         rps = (rev / shares) if (rev is not None and shares > 0) else None
 
-        p_ref = price_by_period.get(lbl) or (float(merged_candles[-1][4]) if merged_candles else 0.0)
+        p_ref = price_by_period.get(lbl) or (safe_float(merged_candles[-1][4]) if merged_candles else 0.0) or 0.0
         per = (p_ref / (eps * ann_mult)) if (p_ref > 0 and eps and eps > 0) else None
         bvps = (equity / shares) if (equity is not None and shares > 0) else None
         pbr = (p_ref / bvps) if (p_ref > 0 and bvps and bvps > 0) else None
@@ -210,7 +238,7 @@ def collect_target_tickers():
     targets = []
     seen = set()
 
-    # 1. US S&P 500 + Top NASDAQ
+    # 1. US S&P 500 + Core Tech/Growth Tickers
     try:
         sp500 = fdr.StockListing("S&P500")
         for _, row in sp500.iterrows():
@@ -223,10 +251,11 @@ def collect_target_tickers():
             targets.append((sym, ko_nm, "US", 0))
     except Exception as e:
         print("S&P500 목록 조회 경고:", e)
-        for sym, ko_nm in US_KO_NAMES.items():
-            if sym not in seen:
-                seen.add(sym)
-                targets.append((sym, ko_nm, "US", 0))
+
+    for sym, ko_nm in US_KO_NAMES.items():
+        if sym not in seen:
+            seen.add(sym)
+            targets.append((sym, ko_nm, "US", 0))
 
     # 2. Korea KOSPI Top 120 + KOSDAQ Top 50 by Market Cap
     for mkt_code, suffix, top_n in [("KOSPI", ".KS", 120), ("KOSDAQ", ".KQ", 50)]:
@@ -243,12 +272,30 @@ def collect_target_tickers():
                     continue
                 seen.add(tk)
                 nm = str(row.get("Name") or tk).strip()
-                mc = float(row.get("Marcap") or 0)
+                mc = safe_float(row.get("Marcap")) or 0.0
                 targets.append((tk, nm, "KR", mc))
         except Exception as e:
             print(f"{mkt_code} 목록 조회 경고:", e)
 
     return targets
+
+
+def _unwrap_ohlcv_df(df, tk=None):
+    if df is None or df.empty:
+        return pd.DataFrame()
+    sub = df
+    if isinstance(sub.columns, pd.MultiIndex):
+        lvl0 = set(sub.columns.get_level_values(0))
+        if tk and tk in lvl0:
+            sub = sub[tk]
+        else:
+            sub = sub.droplevel(0, axis=1)
+    if isinstance(sub.columns, pd.MultiIndex):
+        sub = sub.droplevel(0, axis=1)
+    sub = sub.loc[:, ~sub.columns.duplicated()]
+    if "Close" not in sub.columns:
+        return pd.DataFrame()
+    return sub.dropna(subset=["Close"])
 
 
 def batch_download_candles(ticker_tuples, start_date_str, chunk_size=80):
@@ -269,26 +316,16 @@ def batch_download_candles(ticker_tuples, start_date_str, chunk_size=80):
             if df is None or df.empty:
                 continue
             if len(chunk) == 1:
-                sub = df
-                if isinstance(df.columns, pd.MultiIndex):
-                    lvl0 = set(df.columns.get_level_values(0))
-                    if chunk[0] in lvl0:
-                        sub = df[chunk[0]]
-                    else:
-                        sub = df.droplevel(0, axis=1)
-                if "Close" in sub.columns:
-                    sub = sub.dropna(subset=["Close"])
-                    if not sub.empty:
-                        downloaded[chunk[0]] = sub
+                sub = _unwrap_ohlcv_df(df, chunk[0])
+                if not sub.empty:
+                    downloaded[chunk[0]] = sub
             else:
-                top_cols = set(df.columns.get_level_values(0))
+                top_cols = set(df.columns.get_level_values(0)) if isinstance(df.columns, pd.MultiIndex) else set()
                 for tk in chunk:
                     if tk in top_cols:
-                        sub = df[tk]
-                        if "Close" in sub.columns:
-                            sub = sub.dropna(subset=["Close"])
-                            if not sub.empty:
-                                downloaded[tk] = sub
+                        sub = _unwrap_ohlcv_df(df, tk)
+                        if not sub.empty:
+                            downloaded[tk] = sub
         except Exception as e:
             print(f"{label} 배치 경고 ({i}):", e)
     return downloaded
@@ -366,7 +403,7 @@ def fetch_opendart_treasury_map():
                         dp = json.loads(dresp.read().decode("utf-8"))
                     for drow in dp.get("list", []) or []:
                         raw_amt = str(drow.get(amt_key) or "").replace(",", "").strip()
-                        amt_num = float(raw_amt) if raw_amt.replace(".", "", 1).isdigit() else None
+                        amt_num = safe_float(raw_amt)
                         when_dt = str(drow.get("aq_dd") or drow.get("dp_dd") or drow.get("rcept_dt") or "")[:10]
                         detailed.append({
                             "who": f"{cname} ({kind_lbl} 결정)",
@@ -391,40 +428,44 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
         tkr = yf.Ticker(tk)
         info = tkr.info or {}
 
-        per = info.get("trailingPE")
-        fper = info.get("forwardPE")
-        pbr = info.get("priceToBook")
-        psr = info.get("priceToSalesTrailing12Months")
-        roe_raw = info.get("returnOnEquity")
-        roe = round(float(roe_raw) * 100, 1) if roe_raw is not None and not pd.isna(roe_raw) else (fund.get("roe") or 0)
+        per = safe_float(info.get("trailingPE"))
+        fper = safe_float(info.get("forwardPE"))
+        pbr = safe_float(info.get("priceToBook"))
+        psr = safe_float(info.get("priceToSalesTrailing12Months"))
+        roe_raw = safe_float(info.get("returnOnEquity"))
+        roe = round(roe_raw * 100.0, 1) if roe_raw is not None else (fund.get("roe") or 0)
 
-        # Accurate dividend yield: prefer dividendRate / price * 100 to prevent 100x distortion
-        div_rate = info.get("dividendRate") or info.get("trailingAnnualDividendRate")
-        cur_px = info.get("currentPrice") or info.get("regularMarketPrice") or (float(merged_candles[-1][4]) if merged_candles else 0)
-        trail_div_y = info.get("trailingAnnualDividendYield")
-        div_raw = info.get("dividendYield")
-        if div_rate is not None and not pd.isna(div_rate) and cur_px and float(cur_px) > 0:
-            div_yield = round((float(div_rate) / float(cur_px)) * 100.0, 2)
-        elif trail_div_y is not None and not pd.isna(trail_div_y):
-            div_yield = round(float(trail_div_y) * 100.0, 2)
-        elif div_raw is not None and not pd.isna(div_raw):
-            div_yield = round(float(div_raw), 2)
+        div_rate = safe_float(info.get("dividendRate")) or safe_float(info.get("trailingAnnualDividendRate"))
+        cur_px = (
+            safe_float(info.get("currentPrice"))
+            or safe_float(info.get("regularMarketPrice"))
+            or (safe_float(merged_candles[-1][4]) if merged_candles else 0.0)
+            or 0.0
+        )
+        trail_div_y = safe_float(info.get("trailingAnnualDividendYield"))
+        div_raw = safe_float(info.get("dividendYield"))
+        if div_rate is not None and div_rate > 0 and cur_px > 0:
+            div_yield = round((div_rate / cur_px) * 100.0, 2)
+        elif trail_div_y is not None and trail_div_y >= 0:
+            div_yield = round(trail_div_y * 100.0, 2)
+        elif div_raw is not None and div_raw >= 0:
+            div_yield = round(div_raw, 2)
         else:
             div_yield = fund.get("divYield") or 0
 
-        mcap = info.get("marketCap") or marcap_krx or fund.get("marcap") or 0
+        mcap = safe_float(info.get("marketCap")) or safe_float(marcap_krx) or safe_float(fund.get("marcap")) or 0.0
 
-        t_low = info.get("targetLowPrice")
-        t_mean = info.get("targetMeanPrice")
-        t_high = info.get("targetHighPrice")
-        t_cnt = info.get("numberOfAnalystOpinions")
+        t_low = safe_float(info.get("targetLowPrice"))
+        t_mean = safe_float(info.get("targetMeanPrice"))
+        t_high = safe_float(info.get("targetHighPrice"))
+        t_cnt = safe_float(info.get("numberOfAnalystOpinions"))
         target_obj = fund.get("target") or {}
-        if t_mean and not pd.isna(t_mean) and float(t_mean) > 0:
+        if t_mean is not None and t_mean > 0:
             target_obj = {
-                "low": round(float(t_low), 2) if t_low and not pd.isna(t_low) and float(t_low) > 0 else None,
-                "mean": round(float(t_mean), 2),
-                "high": round(float(t_high), 2) if t_high and not pd.isna(t_high) and float(t_high) > 0 else None,
-                "count": int(t_cnt) if t_cnt and not pd.isna(t_cnt) else 0
+                "low": round(t_low, 2) if (t_low is not None and t_low > 0) else None,
+                "mean": round(t_mean, 2),
+                "high": round(t_high, 2) if (t_high is not None and t_high > 0) else None,
+                "count": int(t_cnt) if t_cnt is not None else 0
             }
 
         ann_rows, ann_bb = extract_statement_series(
@@ -455,8 +496,8 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
             if ins_df is not None and not ins_df.empty:
                 for _, irow in ins_df.head(12).iterrows():
                     txt = str(irow.get("Text") or irow.get("Transaction") or "")
-                    val_num = irow.get("Value")
-                    if val_num is None or pd.isna(val_num) or float(val_num) <= 0:
+                    val_num = safe_float(irow.get("Value"))
+                    if val_num is None or val_num <= 0:
                         continue
                     is_buy = any(w in txt.lower() for w in ["purchase", "buy", "acquisition"])
                     is_sell = any(w in txt.lower() for w in ["sale", "sell", "disposition"])
@@ -467,7 +508,7 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
                     insider_bb.append({
                         "who": str(irow.get("Insider") or "주요 임원"),
                         "when": dt_s,
-                        "amount": round(float(val_num), 2),
+                        "amount": round(val_num, 2),
                         "side": "BUY" if is_buy else "SELL",
                         "kind": "임원 매입" if is_buy else "임원 매도"
                     })
@@ -486,15 +527,15 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
         dedup_bb.sort(key=lambda x: str(x.get("when") or ""), reverse=True)
 
         fund.update({
-            "per": round(float(per), 1) if per and not pd.isna(per) and float(per) > 0 else (fund.get("per") or 0),
-            "forwardPe": round(float(fper), 1) if fper and not pd.isna(fper) and float(fper) > 0 else (fund.get("forwardPe") or 0),
-            "pbr": round(float(pbr), 2) if pbr and not pd.isna(pbr) and float(pbr) > 0 else (fund.get("pbr") or 0),
-            "psr": round(float(psr), 2) if psr and not pd.isna(psr) and float(psr) > 0 else (fund.get("psr") or 0),
+            "per": round(per, 1) if (per is not None and per > 0) else (fund.get("per") or 0),
+            "forwardPe": round(fper, 1) if (fper is not None and fper > 0) else (fund.get("forwardPe") or 0),
+            "pbr": round(pbr, 2) if (pbr is not None and pbr > 0) else (fund.get("pbr") or 0),
+            "psr": round(psr, 2) if (psr is not None and psr > 0) else (fund.get("psr") or 0),
             "roe": roe,
             "opMargin": op_margin,
             "debtRatio": debt_ratio,
             "divYield": div_yield,
-            "marcap": float(mcap) if mcap and not pd.isna(mcap) else 0,
+            "marcap": mcap,
             "target": target_obj,
             "history": merged_ann,
             "quarterlyHistory": merged_qtr,
@@ -509,16 +550,17 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
 def build_stock_summary(cs):
     last = cs[-1]
     prev = cs[-2] if len(cs) > 1 else last
-    p = float(last[4])
-    pv = float(prev[4])
+    p = safe_float(last[4]) or 0.0
+    pv = safe_float(prev[4]) or p
     day_pct = ((p - pv) / pv * 100.0) if pv > 0 else 0.0
-    tv = p * float(last[5] or 0)
+    tv = p * (safe_float(last[5]) or 0.0)
     s52 = cs[-252:]
-    h52 = max(float(x[2]) for x in s52)
-    l52 = min(float(x[3]) for x in s52)
+    h52 = max((safe_float(x[2]) or p) for x in s52)
+    l52 = min((safe_float(x[3]) or p) for x in s52)
     dd52 = ((p - h52) / h52 * 100.0) if h52 > 0 else 0.0
     b3y = cs[max(0, len(cs) - 756)]
-    ret3y = ((p - float(b3y[4])) / float(b3y[4]) * 100.0) if float(b3y[4]) > 0 else 0.0
+    b3y_p = safe_float(b3y[4]) or p
+    ret3y = ((p - b3y_p) / b3y_p * 100.0) if b3y_p > 0 else 0.0
     return {
         "price": p,
         "prevClose": pv,
@@ -533,20 +575,68 @@ def build_stock_summary(cs):
 
 
 def fetch_macro_snapshot():
+    """Fetch all 8 global macro indices & FX with value, changePct, and asOf date."""
     macro = {}
-    syms = {"USDKRW": "USDKRW=X", "SPX": "^GSPC", "NDX": "^IXIC", "VIX": "^VIX"}
+    syms = {
+        "SPX": "^GSPC",
+        "NDX": "^IXIC",
+        "KOSPI": "^KS11",
+        "KOSDAQ": "^KQ11",
+        "VIX": "^VIX",
+        "USDKRW": "KRW=X",
+        "US10Y": "^TNX",
+        "WTI": "CL=F"
+    }
     for k, sym in syms.items():
         try:
             df = yf.download(sym, period="5d", progress=False)
-            if df is not None and not df.empty and "Close" in df.columns:
-                ser = df["Close"].dropna()
-                if isinstance(ser, pd.DataFrame):
-                    ser = ser.iloc[:, 0]
+            sub = _unwrap_ohlcv_df(df, sym)
+            if not sub.empty:
+                ser = sub["Close"].dropna()
                 if not ser.empty:
-                    macro[k] = {"value": round(float(ser.iloc[-1]), 2)}
-        except Exception:
-            pass
+                    cur_v = safe_float(ser.iloc[-1])
+                    prev_v = safe_float(ser.iloc[-2]) if len(ser) > 1 else cur_v
+                    if cur_v is not None and cur_v > 0:
+                        chg_pct = ((cur_v - prev_v) / prev_v * 100.0) if (prev_v and prev_v > 0) else 0.0
+                        as_of = ser.index[-1].strftime("%Y-%m-%d") if hasattr(ser.index[-1], "strftime") else ""
+                        macro[k] = {
+                            "value": round(cur_v, 2),
+                            "changePct": round(chg_pct, 2),
+                            "asOf": as_of
+                        }
+        except Exception as e:
+            print(f"매크로 지수 수집 경고 ({k}):", e)
     return macro
+
+
+def fetch_macro_releases_snapshot(fallback_releases):
+    """Fetch latest macro/FOMC/BOK headlines from Google News RSS."""
+    try:
+        q = urlencode({"q": "FOMC 기준금리 OR 한국은행 기준금리 OR 미국 CPI 물가", "hl": "ko", "gl": "KR", "ceid": "KR:ko"})
+        url = f"https://news.google.com/rss/search?{q}"
+        req = Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urlopen(req, timeout=8) as resp:
+            xml_bytes = resp.read()
+        root = ET.fromstring(xml_bytes)
+        items = []
+        for it in root.findall(".//item")[:5]:
+            title = (it.findtext("title") or "").strip()
+            pub = (it.findtext("pubDate") or "").strip()[:16]
+            if title:
+                items.append({
+                    "title": title,
+                    "actual": "최신 발표",
+                    "forecast": "뉴스 피드",
+                    "date": pub or datetime.now().strftime("%Y-%m-%d")
+                })
+        if items:
+            return [
+                {"title": "미 연준 FOMC · 한은 기준금리", "actual": "4.50% / 2.75%", "forecast": "기준 정책금리", "date": "공식 기준"},
+                *items[:3]
+            ]
+    except Exception as e:
+        print("매크로 뉴스 스냅샷 경고:", e)
+    return fallback_releases or []
 
 
 def send_telegram_summary(total_count, updated_at):
@@ -593,11 +683,11 @@ def main():
             split_detected = False
             for dt_idx, row in hist.iterrows():
                 d_str = dt_idx.strftime("%Y-%m-%d")
-                c_val = float(row["Close"])
-                if pd.isna(c_val) or c_val <= 0:
+                c_val = safe_float(row.get("Close"))
+                if c_val is None or c_val <= 0:
                     continue
-                if d_str in candle_map and float(candle_map[d_str][4]) > 0:
-                    old_c = float(candle_map[d_str][4])
+                if d_str in candle_map and (safe_float(candle_map[d_str][4]) or 0) > 0:
+                    old_c = safe_float(candle_map[d_str][4])
                     if abs(c_val - old_c) / old_c > 0.02:
                         split_detected = True
                         break
@@ -607,23 +697,20 @@ def main():
 
             for dt_idx, row in hist.iterrows():
                 d_str = dt_idx.strftime("%Y-%m-%d")
-                c_val = float(row["Close"])
-                if pd.isna(c_val) or c_val <= 0:
+                c_val = safe_float(row.get("Close"))
+                if c_val is None or c_val <= 0:
                     continue
-                candle_map[d_str] = [
-                    d_str,
-                    round(float(row["Open"]) if not pd.isna(row["Open"]) else c_val, 2),
-                    round(float(row["High"]) if not pd.isna(row["High"]) else c_val, 2),
-                    round(float(row["Low"]) if not pd.isna(row["Low"]) else c_val, 2),
-                    round(c_val, 2),
-                    int(row["Volume"]) if not pd.isna(row["Volume"]) else 0
-                ]
+                o_val = safe_float(row.get("Open")) or c_val
+                h_val = safe_float(row.get("High")) or c_val
+                l_val = safe_float(row.get("Low")) or c_val
+                v_val = int(safe_float(row.get("Volume")) or 0)
+                candle_map[d_str] = [d_str, round(o_val, 2), round(h_val, 2), round(l_val, 2), round(c_val, 2), v_val]
 
         merged_candles = sorted(candle_map.values(), key=lambda x: x[0])[-1300:]
         if not merged_candles:
             continue
 
-        monthly_map = {str(c[0])[:7]: float(c[4]) for c in merged_candles}
+        monthly_map = {str(c[0])[:7]: (safe_float(c[4]) or 0.0) for c in merged_candles}
         monthly_prices = [[ym, p] for ym, p in sorted(monthly_map.items())[-60:]]
         old_fund = existing.get("fundamentals", {})
 
@@ -647,21 +734,18 @@ def main():
                 continue
             new_candles = []
             for dt_idx, row in hist.iterrows():
-                c_val = float(row["Close"])
-                if pd.isna(c_val) or c_val <= 0:
+                c_val = safe_float(row.get("Close"))
+                if c_val is None or c_val <= 0:
                     continue
-                new_candles.append([
-                    dt_idx.strftime("%Y-%m-%d"),
-                    round(float(row["Open"]) if not pd.isna(row["Open"]) else c_val, 2),
-                    round(float(row["High"]) if not pd.isna(row["High"]) else c_val, 2),
-                    round(float(row["Low"]) if not pd.isna(row["Low"]) else c_val, 2),
-                    round(c_val, 2),
-                    int(row["Volume"]) if not pd.isna(row["Volume"]) else 0
-                ])
+                o_val = safe_float(row.get("Open")) or c_val
+                h_val = safe_float(row.get("High")) or c_val
+                l_val = safe_float(row.get("Low")) or c_val
+                v_val = int(safe_float(row.get("Volume")) or 0)
+                new_candles.append([dt_idx.strftime("%Y-%m-%d"), round(o_val, 2), round(h_val, 2), round(l_val, 2), round(c_val, 2), v_val])
             merged_candles = sorted(new_candles, key=lambda x: x[0])[-1300:]
             if not merged_candles:
                 continue
-            monthly_map = {str(c[0])[:7]: float(c[4]) for c in merged_candles}
+            monthly_map = {str(c[0])[:7]: (safe_float(c[4]) or 0.0) for c in merged_candles}
             monthly_prices = [[ym, p] for ym, p in sorted(monthly_map.items())[-60:]]
             old_fund = stocks.get(tk, {}).get("fundamentals", {})
             stocks[tk] = {
@@ -692,12 +776,14 @@ def main():
     updated_at = datetime.now().strftime("%Y-%m-%d")
     db["updated_at"] = updated_at
     db["macro"] = fetch_macro_snapshot()
+    db["releases"] = fetch_macro_releases_snapshot(db.get("releases", []))
     db["stocks"] = stocks
 
+    clean_db = sanitize_for_json(db)
     with gzip.open(DB_PATH, "wt", encoding="utf-8") as f:
-        json.dump(db, f, ensure_ascii=False, allow_nan=False)
+        json.dump(clean_db, f, ensure_ascii=False, allow_nan=False)
 
-    # Truly ultra-lightweight scalar-only index DB (~150-250KB) for instant Home & Screener load
+    # Ultra-lightweight scalar-only index DB (~150-250KB) for instant Home & Screener load
     index_stocks = {}
     for tk, item in stocks.items():
         cs = item.get("candles", [])
@@ -723,12 +809,12 @@ def main():
             "fundamentals": scalar_fund
         }
 
-    index_db = {
+    index_db = sanitize_for_json({
         "updated_at": updated_at,
-        "macro": db.get("macro", {}),
-        "releases": db.get("releases", []),
+        "macro": clean_db.get("macro", {}),
+        "releases": clean_db.get("releases", []),
         "stocks": index_stocks
-    }
+    })
     with gzip.open(INDEX_PATH, "wt", encoding="utf-8") as f:
         json.dump(index_db, f, ensure_ascii=False, allow_nan=False)
 

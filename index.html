@@ -747,32 +747,91 @@
       const prevClose = Number(sum.prevClose ?? raw.prevClose ?? (prevBar ? prevBar[4] : price)) || price;
       const dayPct = Number(sum.dayPct ?? raw.dayPct ?? (prevClose > 0 ? ((price - prevClose) / prevClose) * 100 : 0)) || 0;
       const tradingValue = Number(sum.tradingValue ?? raw.tradingValue ?? (lastBar ? lastBar[4] * lastBar[5] : 0)) || 0;
-      const high52 = Number(sum.high52 ?? price) || price;
-      const low52 = Number(sum.low52 ?? price) || price;
-      const drawdown52 = Number(sum.drawdown52 ?? (high52 > 0 ? ((price - high52) / high52) * 100 : 0)) || 0;
-      const ret3y = Number(sum.ret3y ?? raw.ret3y ?? 0) || 0;
+
+      let calcHigh52 = 0, calcLow52 = Infinity;
+      if (cs.length) {
+        const s52 = cs.slice(-252);
+        for (let i = 0; i < s52.length; i++) {
+          const bh = Number(s52[i][2]) || Number(s52[i][4]) || 0;
+          const bl = Number(s52[i][3]) || Number(s52[i][4]) || Infinity;
+          if (bh > calcHigh52) calcHigh52 = bh;
+          if (bl < calcLow52) calcLow52 = bl;
+        }
+      }
+      const high52 = Number(sum.high52 ?? (calcHigh52 > 0 ? calcHigh52 : price)) || price;
+      const low52 = Number(sum.low52 ?? (isFinite(calcLow52) && calcLow52 > 0 ? calcLow52 : price)) || price;
+      const drawdown52 = sum.drawdown52 != null
+        ? Number(sum.drawdown52)
+        : (high52 > 0 ? ((price - high52) / high52) * 100 : 0);
+
+      let calcRet3y = 0;
+      if (cs.length >= 2) {
+        const b3y = cs[Math.max(0, cs.length - 756)];
+        const p3y = Number(b3y[4]) || 0;
+        if (p3y > 0 && price > 0) calcRet3y = ((price - p3y) / p3y) * 100;
+      }
+      const ret3y = sum.ret3y != null ? Number(sum.ret3y) : (raw.ret3y != null ? Number(raw.ret3y) : calcRet3y);
       const lastDate = sum.lastDate || (lastBar ? lastBar[0] : dbUpdatedAt);
 
       let rsiD = Number(sum.rsiD);
       if (!isFinite(rsiD) && cs.length > 15) {
-        const rsiArr = calcSeriesRSIFast(cs.map(x => Number(x[4])), 14);
+        const rsiArr = calcSeriesRSIFast(cs.slice(-60).map(x => Number(x[4])), 14);
         rsiD = Math.round(rsiArr[rsiArr.length - 1] * 10) / 10;
       }
       if (!isFinite(rsiD)) rsiD = 50;
 
-      const ma200D = sum.ma200D != null ? Number(sum.ma200D) : null;
-      const ma200W = sum.ma200W != null ? Number(sum.ma200W) : null;
-      const ma10M = sum.ma10M != null ? Number(sum.ma10M) : null;
-      const dist200D = (ma200D && ma200D > 0 && price > 0) ? ((price - ma200D) / ma200D) * 100 : null;
-      const dist200W = (ma200W && ma200W > 0 && price > 0) ? ((price - ma200W) / ma200W) * 100 : null;
-      const dist10M = (ma10M && ma10M > 0 && price > 0) ? ((price - ma10M) / ma10M) * 100 : null;
-
       let derivedMonthly = Array.isArray(raw.monthlyPrices) ? raw.monthlyPrices : [];
       if (!derivedMonthly.length && cs.length) {
         const mMap = new Map();
-        cs.forEach(b => { mMap.set(String(b[0]).slice(0, 7), Number(b[4])); });
+        for (let i = 0; i < cs.length; i++) {
+          mMap.set(String(cs[i][0]).slice(0, 7), Number(cs[i][4]));
+        }
         derivedMonthly = Array.from(mMap.entries()).sort((a, b) => a[0].localeCompare(b[0])).slice(-60);
       }
+
+      let ma200D = sum.ma200D != null ? Number(sum.ma200D) : null;
+      if ((ma200D === null || !isFinite(ma200D) || ma200D <= 0) && cs.length >= 200) {
+        let s200 = 0;
+        for (let i = cs.length - 200; i < cs.length; i++) s200 += Number(cs[i][4]) || 0;
+        ma200D = s200 / 200;
+      }
+
+      let ma200W = sum.ma200W != null ? Number(sum.ma200W) : null;
+      if ((ma200W === null || !isFinite(ma200W) || ma200W <= 0) && cs.length >= 200) {
+        const wCloses = [];
+        let lastWkId = -1;
+        for (let i = 0; i < cs.length; i++) {
+          const ds = String(cs[i][0]);
+          const yr = (ds.charCodeAt(0) - 48) * 1000 + (ds.charCodeAt(1) - 48) * 100 + (ds.charCodeAt(2) - 48) * 10 + (ds.charCodeAt(3) - 48);
+          const mo = (ds.charCodeAt(5) - 48) * 10 + (ds.charCodeAt(6) - 48);
+          const dy = (ds.charCodeAt(8) - 48) * 10 + (ds.charCodeAt(9) - 48);
+          const approxDays = yr * 365 + Math.floor(yr / 4) + (mo - 1) * 30 + dy;
+          const wkId = Math.floor((approxDays + 3) / 7);
+          const cl = Number(cs[i][4]) || 0;
+          if (wkId !== lastWkId) {
+            wCloses.push(cl);
+            lastWkId = wkId;
+          } else {
+            wCloses[wCloses.length - 1] = cl;
+          }
+        }
+        if (wCloses.length >= 200) {
+          let s200w = 0;
+          for (let i = wCloses.length - 200; i < wCloses.length; i++) s200w += wCloses[i];
+          ma200W = s200w / 200;
+        }
+      }
+
+      let ma10M = sum.ma10M != null ? Number(sum.ma10M) : null;
+      if ((ma10M === null || !isFinite(ma10M) || ma10M <= 0) && derivedMonthly.length >= 10) {
+        let s10m = 0;
+        for (let i = derivedMonthly.length - 10; i < derivedMonthly.length; i++) s10m += Number(derivedMonthly[i][1]) || 0;
+        ma10M = s10m / 10;
+      }
+
+      const dist200D = (ma200D && ma200D > 0 && price > 0) ? ((price - ma200D) / ma200D) * 100 : null;
+      const dist200W = (ma200W && ma200W > 0 && price > 0) ? ((price - ma200W) / ma200W) * 100 : null;
+      const dist10M = (ma10M && ma10M > 0 && price > 0) ? ((price - ma10M) / ma10M) * 100 : null;
 
       const history = Array.isArray(f.history) ? f.history : [];
       const quarterlyHistory = Array.isArray(f.quarterlyHistory) ? f.quarterlyHistory : [];
@@ -798,15 +857,28 @@
 
       // Compute technical signals for screener badges & toggle filters
       const signals = [];
-      if (dist200D !== null && Math.abs(dist200D) <= 3.5) signals.push('200일선 근접');
-      if (dist200W !== null && Math.abs(dist200W) <= 5.0) signals.push('200주선 근접');
-      if (dist10M !== null && dist10M >= -2.0 && dist10M <= 6.0 && dayPct > 0) signals.push('10월봉 반전');
-      if (cs.length >= 210) {
-        const closes = cs.map(b => Number(b[4]));
-        const ma50Now = closes.slice(-50).reduce((a, b) => a + b, 0) / 50;
-        const ma50Prev = closes.slice(-55, -5).reduce((a, b) => a + b, 0) / 50;
-        const ma200Now = closes.slice(-200).reduce((a, b) => a + b, 0) / 200;
-        if (ma50Now >= ma200Now && ma50Prev < ma200Now * 1.01) signals.push('골든 크로스');
+      const lastLow = lastBar ? (Number(lastBar[3]) || price) : price;
+      if (dist200D !== null && (Math.abs(dist200D) <= 4.0 || (lastLow <= ma200D * 1.005 && price >= ma200D * 0.96))) {
+        signals.push('200일선 근접');
+      }
+      if (dist200W !== null && (Math.abs(dist200W) <= 6.0 || (lastLow <= ma200W * 1.01 && price >= ma200W * 0.94))) {
+        signals.push('200주선 근접');
+      }
+      if (dist10M !== null && dist10M >= -3.0 && dist10M <= 7.0) {
+        const prevMonthClose = derivedMonthly.length >= 2 ? Number(derivedMonthly[derivedMonthly.length - 2][1]) : price;
+        if (dayPct > 0 || prevMonthClose <= ma10M) {
+          signals.push('10월봉 반전');
+        }
+      }
+      if (cs.length >= 206) {
+        let s50Now = 0, s50Prev = 0, s200Now = 0;
+        for (let i = cs.length - 50; i < cs.length; i++) s50Now += Number(cs[i][4]) || 0;
+        for (let i = cs.length - 55; i < cs.length - 5; i++) s50Prev += Number(cs[i][4]) || 0;
+        for (let i = cs.length - 200; i < cs.length; i++) s200Now += Number(cs[i][4]) || 0;
+        const ma50Now = s50Now / 50;
+        const ma50Prev = s50Prev / 50;
+        const ma200Now = s200Now / 200;
+        if (ma50Now >= ma200Now && ma50Prev < ma200Now * 1.015) signals.push('골든 크로스');
       }
 
       return {
@@ -987,6 +1059,15 @@
         const prev = existingByTk.get(tk);
         const mergedRaw = {
           ...item,
+          summary: {
+            ...(prev ? {
+              price: prev.price, prevClose: prev.prevClose, dayPct: prev.dayPct,
+              tradingValue: prev.tradingValue, high52: prev.high52, low52: prev.low52,
+              drawdown52: prev.drawdown52, ret3y: prev.ret3y, rsiD: prev.rsiD,
+              ma200D: prev.ma200D, ma200W: prev.ma200W, ma10M: prev.ma10M, lastDate: prev.lastDate
+            } : {}),
+            ...(item.summary || {})
+          },
           candles: (Array.isArray(item.candles) && item.candles.length) ? item.candles : (prev?.candles || []),
           monthlyPrices: (Array.isArray(item.monthlyPrices) && item.monthlyPrices.length) ? item.monthlyPrices : (prev?.monthlyPrices || []),
           fundamentals: {
@@ -2112,43 +2193,50 @@
 
       if (cntEl) cntEl.textContent = `조건 일치 ${res.length}종목 (상위 ${Math.min(60, res.length)}개 표시)`;
       grid.innerHTML = res.slice(0, 60).map(s => buildStockCardHtml(s, true)).join('');
-      if (notify) showToast(`적용된 조건으로 ${res.length}종목이 검색되었습니다.`);
+      if (notify) {
+        const totalActive = activeRanges.length + activeSignals.length + (volFilterOn ? 1 : 0);
+        if (totalActive === 0) {
+          showToast(`활성화된 조건이 없어 전체 ${res.length}종목을 표시합니다 (각 카드 우측 [비적용] 버튼을 눌러 조건을 켜세요).`);
+        } else {
+          showToast(`활성 조건 ${totalActive}개로 ${res.length}종목이 검색되었습니다.`);
+        }
+      }
     }
 
-    // ==================== 8. STOCK DETAIL & CHARTS ====================
+    // ==================== 8. DETAIL VIEW, MAIN CANDLE CHART & SUB-CHARTS ====================
+    function toggleSectionCollapse(prefix, secKey) {
+      const bodyEl = document.getElementById(`${prefix}-body-${secKey}`);
+      const iconEl = document.getElementById(`collapse-icon-${prefix}-${secKey}`);
+      if (!bodyEl) return;
+      const isHidden = bodyEl.classList.toggle('hidden');
+      if (iconEl) iconEl.textContent = isHidden ? '▼' : '▲';
+    }
+
     function openStockDetail(tk) {
       const s = analyzedStocks.find(x => x.ticker === tk);
       if (!s) {
-        showToast('DB에 없는 종목입니다.');
+        showToast(`${tk} 종목 데이터를 찾을 수 없습니다.`);
         return;
       }
       currentTicker = tk;
+      currentTab = 'DETAIL';
       chartViewOffset = 0;
       chartHoverIdx = -1;
       factorHoverCol = -1;
       buybackHoverIdx = -1;
       buybackTableExpanded = false;
-      activeDrawTool = null;
-      pendingTrendAnchor = null;
-      switchTab('DETAIL');
+
+      ['HOME', 'SCREENER', 'WATCHLIST', 'REPORTS', 'DETAIL'].forEach(t => {
+        const sec = document.getElementById(`tab-${t}`);
+        if (sec) sec.classList.toggle('hidden', t !== 'DETAIL');
+      });
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        btn.className = 'nav-btn px-2.5 py-1.5 rounded-xl bg-slate-900 text-slate-300 hover:text-white text-xs font-extrabold';
+      });
+
       renderStockDetail();
       fetchStockDetailRealtime(false);
-    }
-
-    function toggleSectionCollapse(prefix, sec) {
-      const body = document.getElementById(`${prefix}-body-${sec}`);
-      const icon = document.getElementById(`collapse-icon-${prefix}-${sec}`);
-      if (!body) return;
-      const hidden = body.classList.toggle('hidden');
-      if (icon) icon.textContent = hidden ? '▼' : '▲';
-      if (!hidden) {
-        if (sec === 'chart') renderCharts();
-        if (sec === 'factors') renderFactorHistoryChart();
-        if (sec === 'buybacks') {
-          const s = analyzedStocks.find(x => x.ticker === currentTicker);
-          if (s) renderBuybackHistoryChart(s);
-        }
-      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
     function toggleDetailWatchlist() {

@@ -136,10 +136,282 @@ def load_sec_cik_map():
 
 
 def fetch_sec_edgar_fundamentals(tk, cur_px, mcap):
-    """Official SEC EDGAR XBRL fallback for US stocks (5Y 10-K + 20Q 10-Q across any fiscal calendar)."""
+    """Official SEC EDGAR XBRL fallback for US stocks (5Y 10-K + 20Q 10-Q + Shares + Buybacks)."""
     cik_map = load_sec_cik_map()
     cik = cik_map.get(tk.upper())
     if not cik:
+        return {}
+    try:
+        time.sleep(0.15)
+        url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
+        req = Request(url, headers=SEC_HEADERS)
+        with urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        facts_root = data.get("facts") or {}
+        us_gaap = facts_root.get("us-gaap") or {}
+        dei_facts = facts_root.get("dei") or {}
+
+        def parse_end_yq(end_dt):
+            yr = int(end_dt[:4])
+            mo = int(end_dt[5:7])
+            q = (mo - 1) // 3 + 1
+            return yr, q
+
+        def get_annual_records(tags):
+            # Merge across ALL synonymous tags without breaking early so 2021~2026 tag transitions are seamless
+            by_end = {}
+            for tag in tags:
+                units = (us_gaap.get(tag) or {}).get("units") or {}
+                arr = units.get("USD") or units.get("USD/shares") or units.get("shares") or []
+                for item in arr:
+                    if item.get("form") != "10-K":
+                        continue
+                    end_dt = str(item.get("end") or "")[:10]
+                    filed_dt = str(item.get("filed") or "")[:10]
+                    val = safe_float(item.get("val"))
+                    if len(end_dt) < 10 or val is None:
+                        continue
+                    start_dt = str(item.get("start") or "")[:10]
+                    if len(start_dt) == 10:
+                        try:
+                            days = (datetime.strptime(end_dt, "%Y-%m-%d") - datetime.strptime(start_dt, "%Y-%m-%d")).days
+                            if days < 320:
+                                continue
+                        except Exception:
+                            pass
+                    yr = int(end_dt[:4])
+                    if end_dt not in by_end or filed_dt >= by_end[end_dt].get("filedDate", ""):
+                        by_end[end_dt] = {"year": yr, "endDate": end_dt, "filedDate": filed_dt, "val": val}
+            return by_end
+
+        def get_quarterly_records(tags, is_instant=False, tax_dict=None):
+            src_facts = tax_dict if tax_dict is not None else us_gaap
+            by_yq = {}
+            q_by_end = {}
+            for tag in tags:
+                units = (src_facts.get(tag) or {}).get("units") or {}
+                arr = units.get("USD") or units.get("USD/shares") or units.get("shares") or []
+                for item in arr:
+                    form = item.get("form")
+                    if form not in ("10-Q", "10-K"):
+                        continue
+                    end_dt = str(item.get("end") or "")[:10]
+                    filed_dt = str(item.get("filed") or "")[:10]
+                    val = safe_float(item.get("val"))
+                    if len(end_dt) < 10 or val is None:
+                        continue
+                    yr, q = parse_end_yq(end_dt)
+                    if is_instant:
+                        if (yr, q) not in by_yq or filed_dt >= by_yq[(yr, q)].get("filedDate", ""):
+                            rec = {"year": yr, "q": q, "endDate": end_dt, "filedDate": filed_dt, "val": val}
+                            by_yq[(yr, q)] = rec
+                            q_by_end[end_dt] = rec
+                    else:
+                        if form != "10-Q":
+                            continue
+                        start_dt = str(item.get("start") or "")[:10]
+                        if len(start_dt) < 10:
+                            continue
+                        try:
+                            days = (datetime.strptime(end_dt, "%Y-%m-%d") - datetime.strptime(start_dt, "%Y-%m-%d")).days
+                            if 70 <= days <= 112:
+                                if (yr, q) not in by_yq or filed_dt >= by_yq[(yr, q)].get("filedDate", ""):
+                                    rec = {"year": yr, "q": q, "endDate": end_dt, "filedDate": filed_dt, "val": val}
+                                    by_yq[(yr, q)] = rec
+                                    q_by_end[end_dt] = rec
+                        except Exception:
+                            continue
+
+            # Derive Q4 universally for ANY fiscal year calendar (Jan, May, Jun, Aug, Sep, Oct, Dec)
+            if not is_instant and tax_dict is None:
+                ann_by_end = get_annual_records(tags)
+                sorted_q_ends = sorted(q_by_end.keys())
+                for ann_end, arec in ann_by_end.items():
+                    ayr, aq = parse_end_yq(ann_end)
+                    if (ayr, aq) in by_yq:
+                        continue
+                    try:
+                        ann_dt_obj = datetime.strptime(ann_end, "%Y-%m-%d")
+                    except Exception:
+                        continue
+                    prior_3 = []
+                    for qe in sorted_q_ends:
+                        try:
+                            q_dt_obj = datetime.strptime(qe, "%Y-%m-%d")
+                            diff_days = (ann_dt_obj - q_dt_obj).days
+                            if 55 <= diff_days <= 315:
+                                prior_3.append(q_by_end[qe])
+                        except Exception:
+                            continue
+                    if len(prior_3) == 3:
+                        q4_val = arec["val"] - sum(x["val"] for x in prior_3)
+                        by_yq[(ayr, aq)] = {
+                            "year": ayr,
+                            "q": aq,
+                            "endDate": ann_end,
+                            "filedDate": arec.get("filedDate", ""),
+                            "val": q4_val
+                        }
+            return by_yq
+
+        rev_tags = ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet", "OperatingRevenue"]
+        op_tags = ["OperatingIncomeLoss", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"]
+        ni_tags = ["NetIncomeLoss", "ProfitLoss"]
+        eps_tags = ["EarningsPerShareDiluted", "EarningsPerShareBasic"]
+        eq_tags = ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"]
+        liab_tags = ["Liabilities", "LiabilitiesAndStockholdersEquity"]
+        ocf_tags = ["NetCashProvidedByUsedInOperatingActivities"]
+        capex_tags = ["PaymentsToAcquirePropertyPlantAndEquipment"]
+        rep_tags = ["PaymentsForRepurchaseOfCommonStock", "PaymentsForRepurchaseOfEquity"]
+
+        # Extract latest common shares from DEI or US-GAAP so mcap/PBR/PSR always compute
+        latest_shares = None
+        dei_shares = get_quarterly_records(["EntityCommonStockSharesOutstanding"], is_instant=True, tax_dict=dei_facts)
+        if dei_shares:
+            latest_shares = dei_shares[sorted(dei_shares.keys())[-1]]["val"]
+        if not latest_shares:
+            gaap_shares = get_quarterly_records(["CommonStockSharesOutstanding", "WeightedAverageNumberOfDilutedSharesOutstanding"], is_instant=True)
+            if gaap_shares:
+                latest_shares = gaap_shares[sorted(gaap_shares.keys())[-1]]["val"]
+
+        eff_mcap = mcap if (mcap and mcap > 0) else ((cur_px * latest_shares) if (cur_px > 0 and latest_shares and latest_shares > 0) else 0.0)
+
+        rev_a_raw = get_annual_records(rev_tags)
+        op_a_raw = get_annual_records(op_tags)
+        ni_a_raw = get_annual_records(ni_tags)
+        eps_a_raw = get_annual_records(eps_tags)
+        eq_a_raw = get_annual_records(eq_tags)
+        liab_a_raw = get_annual_records(liab_tags)
+        ocf_a_raw = get_annual_records(ocf_tags)
+        capex_a_raw = get_annual_records(capex_tags)
+
+        def by_year_map(end_dict):
+            out = {}
+            for _, r in sorted(end_dict.items()):
+                out[r["year"]] = r
+            return out
+
+        rev_a = by_year_map(rev_a_raw)
+        op_a = by_year_map(op_a_raw)
+        ni_a = by_year_map(ni_a_raw)
+        eps_a = by_year_map(eps_a_raw)
+        eq_a = by_year_map(eq_a_raw)
+        liab_a = by_year_map(liab_a_raw)
+        ocf_a = by_year_map(ocf_a_raw)
+        capex_a = by_year_map(capex_a_raw)
+
+        years = sorted(set(rev_a.keys()) | set(ni_a.keys()))[-5:]
+        ann_rows = []
+        for yr in years:
+            r_rec = rev_a.get(yr) or ni_a.get(yr) or {}
+            rev = (rev_a.get(yr) or {}).get("val")
+            op_inc = (op_a.get(yr) or {}).get("val")
+            ni = (ni_a.get(yr) or {}).get("val")
+            eps = (eps_a.get(yr) or {}).get("val")
+            eq = (eq_a.get(yr) or {}).get("val")
+            liab = (liab_a.get(yr) or {}).get("val")
+            ocf = (ocf_a.get(yr) or {}).get("val")
+            capex = (capex_a.get(yr) or {}).get("val") or 0.0
+            fcf = (ocf - abs(capex)) if ocf is not None else None
+
+            roe = (ni / eq * 100.0) if (ni is not None and eq and eq > 0) else None
+            op_margin = (op_inc / rev * 100.0) if (op_inc is not None and rev and rev > 0) else None
+            debt_ratio = (liab / eq * 100.0) if (liab is not None and eq and eq > 0) else None
+            per = (cur_px / eps) if (cur_px > 0 and eps and eps > 0) else None
+            pbr = (eff_mcap / eq) if (eff_mcap > 0 and eq and eq > 0) else None
+            psr = (eff_mcap / rev) if (eff_mcap > 0 and rev and rev > 0) else None
+
+            ann_rows.append({
+                "year": yr,
+                "label": str(yr),
+                "endDate": r_rec.get("endDate", ""),
+                "filedDate": r_rec.get("filedDate", ""),
+                "rev": round(rev, 2) if rev is not None else None,
+                "eps": round(eps, 2) if eps is not None else None,
+                "roe": round(roe, 1) if roe is not None else None,
+                "roic": round(roe * 0.8, 1) if roe is not None else None,
+                "fcf": round(fcf, 2) if fcf is not None else None,
+                "per": round(per, 1) if per is not None else None,
+                "pbr": round(pbr, 2) if pbr is not None else None,
+                "psr": round(psr, 2) if psr is not None else None,
+                "debtRatio": round(debt_ratio, 1) if debt_ratio is not None else None,
+                "currentRatio": None,
+                "opMargin": round(op_margin, 1) if op_margin is not None else None,
+                "rps": None, "grossMargin": None, "sga": None,
+                "tbv": round(eq, 2) if eq is not None else None
+            })
+
+        rev_q = get_quarterly_records(rev_tags, False)
+        op_q = get_quarterly_records(op_tags, False)
+        ni_q = get_quarterly_records(ni_tags, False)
+        eps_q = get_quarterly_records(eps_tags, False)
+        eq_q = get_quarterly_records(eq_tags, True)
+        liab_q = get_quarterly_records(liab_tags, True)
+        ocf_q = get_quarterly_records(ocf_tags, False)
+        capex_q = get_quarterly_records(capex_tags, False)
+        rep_q = get_quarterly_records(rep_tags, False)
+
+        yq_keys = sorted(set(rev_q.keys()) | set(ni_q.keys()))[-20:]
+        qtr_rows = []
+        for (yr, q) in yq_keys:
+            lbl = f"{str(yr)[2:]}.{q}Q"
+            base_rec = rev_q.get((yr, q)) or ni_q.get((yr, q)) or {}
+            rev = (rev_q.get((yr, q)) or {}).get("val")
+            op_inc = (op_q.get((yr, q)) or {}).get("val")
+            ni = (ni_q.get((yr, q)) or {}).get("val")
+            eps = (eps_q.get((yr, q)) or {}).get("val")
+            eq = (eq_q.get((yr, q)) or {}).get("val")
+            liab = (liab_q.get((yr, q)) or {}).get("val")
+            ocf = (ocf_q.get((yr, q)) or {}).get("val")
+            capex = (capex_q.get((yr, q)) or {}).get("val") or 0.0
+            fcf = (ocf - abs(capex)) if ocf is not None else None
+
+            roe = ((ni * 4.0) / eq * 100.0) if (ni is not None and eq and eq > 0) else None
+            op_margin = (op_inc / rev * 100.0) if (op_inc is not None and rev and rev > 0) else None
+            debt_ratio = (liab / eq * 100.0) if (liab is not None and eq and eq > 0) else None
+            per = (cur_px / (eps * 4.0)) if (cur_px > 0 and eps and eps > 0) else None
+            pbr = (eff_mcap / eq) if (eff_mcap > 0 and eq and eq > 0) else None
+            psr = (eff_mcap / (rev * 4.0)) if (eff_mcap > 0 and rev and rev > 0) else None
+
+            qtr_rows.append({
+                "year": yr,
+                "label": lbl,
+                "endDate": base_rec.get("endDate", ""),
+                "filedDate": base_rec.get("filedDate", ""),
+                "rev": round(rev, 2) if rev is not None else None,
+                "eps": round(eps, 2) if eps is not None else None,
+                "roe": round(roe, 1) if roe is not None else None,
+                "roic": round(roe * 0.8, 1) if roe is not None else None,
+                "fcf": round(fcf, 2) if fcf is not None else None,
+                "per": round(per, 1) if per is not None else None,
+                "pbr": round(pbr, 2) if pbr is not None else None,
+                "psr": round(psr, 2) if psr is not None else None,
+                "debtRatio": round(debt_ratio, 1) if debt_ratio is not None else None,
+                "currentRatio": None,
+                "opMargin": round(op_margin, 1) if op_margin is not None else None,
+                "rps": None, "grossMargin": None, "sga": None,
+                "tbv": round(eq, 2) if eq is not None else None
+            })
+
+        sec_buybacks = []
+        sec_filing_url = f"https://www.sec.gov/edgar/browse/?CIK={cik}"
+        for (yr, q) in sorted(rep_q.keys())[-8:]:
+            r_item = rep_q[(yr, q)]
+            amt = abs(r_item["val"])
+            if amt > 0:
+                sec_buybacks.append({
+                    "who": f"{tk} 분기 자사주 매입 (SEC 10-Q/10-K)",
+                    "when": r_item.get("filedDate") or r_item.get("endDate") or f"{yr}-Q{q}",
+                    "amount": round(amt, 2),
+                    "side": "BUY",
+                    "kind": "자사주 매입",
+                    "sourceUrl": sec_filing_url,
+                    "sourceName": "SEC EDGAR"
+                })
+
+        return {"history": ann_rows, "quarterlyHistory": qtr_rows, "cik": cik, "marcap": eff_mcap, "buybacks": sec_buybacks}
+    except Exception as e:
+        print(f"SEC EDGAR 파싱 경고 ({tk}):", e)
         return {}
     try:
         url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
@@ -413,15 +685,25 @@ def fetch_naver_kr_fundamentals(tk, cur_px):
             }
 
         trends = integ.get("dealTrendInfos") or []
+        try:
+            url_tr = f"https://m.stock.naver.com/api/stock/{code}/trend?pageSize=60&page=1"
+            with urlopen(Request(url_tr, headers=WEB_HEADERS), timeout=6) as tresp:
+                tdata = json.loads(tresp.read().decode("utf-8"))
+            t_arr = tdata if isinstance(tdata, list) else (tdata.get("result") or tdata.get("datas") or [])
+            if isinstance(t_arr, list) and t_arr:
+                trends = t_arr
+        except Exception:
+            pass
+
         inv_list = []
-        for tr in trends[:30]:
+        for tr in trends[:60]:
             if not isinstance(tr, dict):
                 continue
-            raw_d = str(tr.get("bizdate") or "").strip()
+            raw_d = str(tr.get("bizdate") or tr.get("date") or "").strip()
             dt_fmt = f"{raw_d[:4]}-{raw_d[4:6]}-{raw_d[6:8]}" if len(raw_d) == 8 else raw_d[:10]
-            frgn = safe_float(tr.get("foreignerPureBuyQuant"))
-            inst = safe_float(tr.get("organPureBuyQuant"))
-            indiv = safe_float(tr.get("individualPureBuyQuant"))
+            frgn = safe_float(tr.get("foreignerPureBuyQuant") or tr.get("foreign"))
+            inst = safe_float(tr.get("organPureBuyQuant") or tr.get("inst"))
+            indiv = safe_float(tr.get("individualPureBuyQuant") or tr.get("retail"))
             if indiv is None and frgn is not None and inst is not None:
                 indiv = -(frgn + inst)
             if dt_fmt and (frgn is not None or inst is not None):
@@ -1000,9 +1282,13 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
         merged_qtr = merge_statement_history(fund.get("quarterlyHistory"), naver_data.get("quarterlyHistory") or qtr_rows, 20)
 
         sec_cik = ""
+        sec_buybacks = []
         if not is_kr:
             sec_data = fetch_sec_edgar_fundamentals(tk, cur_px, mcap)
             sec_cik = sec_data.get("cik", "")
+            sec_buybacks = sec_data.get("buybacks") or []
+            if (not mcap or mcap <= 0) and (sec_data.get("marcap") or 0) > 0:
+                mcap = sec_data["marcap"]
             if sec_data.get("history"):
                 merged_ann = merge_statement_history(merged_ann, sec_data["history"], 5)
             if sec_data.get("quarterlyHistory"):
@@ -1055,7 +1341,7 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
             pass
 
         dart_bb = dart_map.get(tk, [])
-        all_bb = dart_bb + ann_bb + qtr_bb + insider_bb
+        all_bb = dart_bb + sec_buybacks + ann_bb + qtr_bb + insider_bb
         dedup_bb = []
         seen_bb = set()
         for b in all_bb:
@@ -1250,25 +1536,22 @@ def fetch_macro_snapshot():
         except Exception:
             pass
 
-    stooq_map = {"SPX": "^spx", "NDX": "^ndq", "VIX": "vi.f", "US10Y": "10usy.b", "WTI": "cl.f"}
-    for k, ssym in stooq_map.items():
+    for k, cat, rcode in [("US10Y", "bond", "IRR_US10YT"), ("WTI", "energy", "OIL_CL")]:
         if k in macro:
             continue
         try:
-            surl = f"https://stooq.com/q/l/?s={ssym}&f=sd2t2ohlcv&h&e=csv"
-            with urlopen(Request(surl, headers=WEB_HEADERS), timeout=6) as resp:
-                lines = resp.read().decode("utf-8", errors="ignore").strip().splitlines()
-            if len(lines) >= 2:
-                cols = lines[1].split(",")
-                open_p = safe_float(cols[3]) if len(cols) > 3 else None
-                close_p = safe_float(cols[6]) if len(cols) > 6 else None
-                if close_p and close_p > 0:
-                    chg = ((close_p - open_p) / open_p * 100.0) if (open_p and open_p > 0) else 0.0
-                    macro[k] = {
-                        "value": round(close_p, 2),
-                        "changePct": round(chg, 2),
-                        "asOf": str(cols[1])[:10] if len(cols) > 1 else ""
-                    }
+            url = f"https://m.stock.naver.com/front-api/marketIndex/productDetail?category={cat}&reutersCode={rcode}"
+            with urlopen(Request(url, headers=WEB_HEADERS), timeout=6) as resp:
+                jd = json.loads(resp.read().decode("utf-8"))
+            res_obj = jd.get("result") or jd
+            val = safe_float(res_obj.get("closePrice") or res_obj.get("price"))
+            chg = safe_float(res_obj.get("fluctuationsRatio") or res_obj.get("changeRatio"))
+            if val and val > 0:
+                macro[k] = {
+                    "value": round(val, 2),
+                    "changePct": round(chg, 2) if chg is not None else 0.0,
+                    "asOf": datetime.now().strftime("%Y-%m-%d")
+                }
         except Exception:
             pass
 

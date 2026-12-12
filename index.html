@@ -185,34 +185,40 @@
     <!-- ==================== TAB 2: SCREENER ==================== -->
     <section id="tab-SCREENER" class="hidden space-y-4">
       <div class="p-4 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-3">
-        <div class="flex items-center justify-between flex-wrap gap-2">
+        <div class="flex items-start justify-between flex-wrap gap-2.5">
           <div>
             <h2 class="font-black text-base text-white">🎯 실전 다중 팩터 · 이동평균선 스크리너</h2>
             <p class="text-[11px] text-slate-400">각 카드에서 [최소 ~ 최대] 범위를 설정하고 우측 [적용중 / 비적용] 버튼으로 개별 활성화할 수 있습니다.</p>
           </div>
-          <div class="flex items-center gap-2 flex-wrap">
-            <span id="screener-active-badge" class="px-2.5 py-1 rounded-full bg-blue-500/15 border border-blue-500/40 text-blue-300 text-[11px] font-extrabold">적용 필터 0개</span>
-            <select id="scr-market" onchange="runScreener()" class="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs font-extrabold text-white">
-              <option value="ALL">한·미 전체</option>
-              <option value="US">🇺🇸 미국주식</option>
-              <option value="KR">🇰🇷 한국주식</option>
-            </select>
-            <select id="scr-sort" onchange="runScreener()" class="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs font-extrabold text-white">
-              <option value="TRADING_VALUE">거래대금 높은순</option>
-              <option value="FPER_ASC">Forward PER 낮은순</option>
-              <option value="PER_ASC">PER 낮은순</option>
-              <option value="ROE_DESC">ROE 높은순</option>
-              <option value="OPM_DESC">영업이익률 높은순</option>
-              <option value="DIV_DESC">배당률 높은순</option>
-              <option value="DD52_ASC">52주 낙폭 큰순</option>
-              <option value="RSI_ASC">일봉 RSI 낮은순</option>
-            </select>
-            <button type="button" onclick="runScreener(true)" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-extrabold text-white shadow">✅ 조건 적용</button>
-            <button type="button" onclick="resetScreenerFilters()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-extrabold text-slate-200">전체 비적용</button>
+          <div class="flex flex-col items-end gap-2">
+            <div class="flex items-center gap-2 flex-wrap justify-end">
+              <span id="screener-active-badge" class="px-2.5 py-1 rounded-full bg-blue-500/15 border border-blue-500/40 text-blue-300 text-[11px] font-extrabold">적용 필터 0개</span>
+              <select id="scr-market" onchange="runScreener()" class="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs font-extrabold text-white">
+                <option value="ALL">한·미 전체</option>
+                <option value="US">🇺🇸 미국주식</option>
+                <option value="KR">🇰🇷 한국주식</option>
+              </select>
+              <select id="scr-sort" onchange="runScreener()" class="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs font-extrabold text-white">
+                <option value="TRADING_VALUE">거래대금 높은순</option>
+                <option value="MARCAP">시가총액 높은순</option>
+                <option value="VOL_SPIKE_DESC">거래량 급증 배수순</option>
+                <option value="FPER_ASC">Forward PER 낮은순</option>
+                <option value="PER_ASC">PER 낮은순</option>
+                <option value="ROE_DESC">ROE 높은순</option>
+                <option value="OPM_DESC">영업이익률 높은순</option>
+                <option value="DIV_DESC">배당률 높은순</option>
+                <option value="DD52_ASC">52주 낙폭 큰순</option>
+                <option value="RSI_ASC">일봉 RSI 낮은순</option>
+              </select>
+              <button type="button" onclick="runScreener(true)" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-extrabold text-white shadow">✅ 조건 적용</button>
+              <button type="button" onclick="resetScreenerFilters()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-extrabold text-slate-200">전체 비적용</button>
+            </div>
+            <!-- Quick Technical Signal Toggle Filters -->
+            <div id="screener-signal-toggles" class="flex items-center gap-1.5 flex-wrap justify-end"></div>
           </div>
         </div>
 
-        <div id="screener-filters-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5"></div>
+        <div id="screener-filters-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5"></div>
         <div id="screener-result-count" class="text-xs font-extrabold text-blue-400">조건 일치 0종목</div>
       </div>
 
@@ -576,6 +582,8 @@
     let factorPeriodMode = 'QUARTERLY';
     let factorHoverCol = -1;
     let buybackSideFilter = 'ALL';
+    let buybackTableExpanded = false;
+    let buybackHoverIdx = -1;
 
     let watchlistSet = new Set(JSON.parse(localStorage.getItem('sutock_watchlist') || '["NVDA","AAPL","MU","000660.KS","005930.KS"]'));
     let savedAlerts = JSON.parse(localStorage.getItem('sutock_alerts') || '[]');
@@ -762,85 +770,54 @@
       let derivedMonthly = Array.isArray(raw.monthlyPrices) ? raw.monthlyPrices : [];
       if (!derivedMonthly.length && cs.length) {
         const mMap = new Map();
-        cs.forEach(b => mMap.set(String(b[0]).slice(0, 7), Number(b[4])));
-        derivedMonthly = Array.from(mMap.entries()).slice(-60);
+        cs.forEach(b => { mMap.set(String(b[0]).slice(0, 7), Number(b[4])); });
+        derivedMonthly = Array.from(mMap.entries()).sort((a, b) => a[0].localeCompare(b[0])).slice(-60);
       }
 
-      // Recognize key technical signals for Screener card banner
+      const history = Array.isArray(f.history) ? f.history : [];
+      const quarterlyHistory = Array.isArray(f.quarterlyHistory) ? f.quarterlyHistory : [];
+      const latestAnn = history.length ? history[history.length - 1] : {};
+      const latestQtr = quarterlyHistory.length ? quarterlyHistory[quarterlyHistory.length - 1] : {};
+
+      let marcap = Number(f.marcap ?? raw.marcap ?? 0) || 0;
+      let per = Number(f.per ?? raw.per ?? 0) || 0;
+      let forwardPe = Number(f.forwardPe ?? raw.forwardPe ?? 0) || 0;
+      let pbr = Number(f.pbr ?? raw.pbr ?? 0) || 0;
+      let psr = Number(f.psr ?? raw.psr ?? 0) || 0;
+      let roe = (f.roe !== null && f.roe !== undefined) ? Number(f.roe) : (latestAnn.roe ?? latestQtr.roe ?? 0);
+      let opMargin = (f.opMargin !== null && f.opMargin !== undefined) ? Number(f.opMargin) : (latestAnn.opMargin ?? latestQtr.opMargin ?? null);
+      let debtRatio = (f.debtRatio !== null && f.debtRatio !== undefined) ? Number(f.debtRatio) : (latestAnn.debtRatio ?? latestQtr.debtRatio ?? null);
+      const divYield = Number(f.divYield ?? raw.divYield ?? 0) || 0;
+
+      // Fallback valuation metrics from latest statements if scalar fields are missing
+      if (per <= 0 && latestAnn.per > 0) per = Number(latestAnn.per);
+      if (pbr <= 0 && latestAnn.pbr > 0) pbr = Number(latestAnn.pbr);
+      if (pbr <= 0 && latestQtr.pbr > 0) pbr = Number(latestQtr.pbr);
+      if (psr <= 0 && latestAnn.psr > 0) psr = Number(latestAnn.psr);
+      if (psr <= 0 && latestQtr.psr > 0) psr = Number(latestQtr.psr);
+
+      // Compute technical signals for screener badges & toggle filters
       const signals = [];
       if (dist200D !== null && Math.abs(dist200D) <= 3.5) signals.push('200일선 근접');
       if (dist200W !== null && Math.abs(dist200W) <= 5.0) signals.push('200주선 근접');
-      if (cs.length >= 65) {
-        const clArr = cs.map(b => Number(b[4]));
-        const m20 = calcSeriesMAFast(clArr, 20);
-        const m60 = calcSeriesMAFast(clArr, 60);
-        const m50 = cs.length >= 205 ? calcSeriesMAFast(clArr, 50) : null;
-        const m200 = cs.length >= 205 ? calcSeriesMAFast(clArr, 200) : null;
-        let gcFound = false;
-        for (let i = Math.max(60, clArr.length - 10); i < clArr.length; i++) {
-          if (m20[i] != null && m60[i] != null && m20[i - 1] != null && m60[i - 1] != null) {
-            if (m20[i] >= m60[i] && m20[i - 1] < m60[i - 1]) { gcFound = true; break; }
-          }
-        }
-        if (!gcFound && m50 && m200) {
-          for (let i = Math.max(200, clArr.length - 15); i < clArr.length; i++) {
-            if (m50[i] >= m200[i] && m50[i - 1] < m200[i - 1]) { gcFound = true; break; }
-          }
-        }
-        if (gcFound) signals.push('골든 크로스');
+      if (dist10M !== null && dist10M >= -2.0 && dist10M <= 6.0 && dayPct > 0) signals.push('10월봉 반전');
+      if (cs.length >= 210) {
+        const closes = cs.map(b => Number(b[4]));
+        const ma50Now = closes.slice(-50).reduce((a, b) => a + b, 0) / 50;
+        const ma50Prev = closes.slice(-55, -5).reduce((a, b) => a + b, 0) / 50;
+        const ma200Now = closes.slice(-200).reduce((a, b) => a + b, 0) / 200;
+        if (ma50Now >= ma200Now && ma50Prev < ma200Now * 1.01) signals.push('골든 크로스');
       }
-      if (derivedMonthly.length >= 11) {
-        const mCloses = derivedMonthly.map(x => Number(x[1]));
-        const nM = mCloses.length;
-        const prevM = mCloses[nM - 2];
-        const curM = mCloses[nM - 1];
-        const prev10 = mCloses.slice(nM - 11, nM - 1).reduce((a, b) => a + b, 0) / 10;
-        const cur10 = mCloses.slice(nM - 10, nM).reduce((a, b) => a + b, 0) / 10;
-        if (prevM < prev10 && curM >= cur10) signals.push('10월봉 반전');
-      } else if (dist10M !== null && dist10M >= 0 && dist10M <= 3.5 && dayPct > 0) {
-        signals.push('10월봉 반전');
-      }
-
-      const histArr = Array.isArray(f.history) ? f.history : [];
-      const qtrArr = Array.isArray(f.quarterlyHistory) ? f.quarterlyHistory : [];
-      const latestRow = histArr.length ? histArr[histArr.length - 1] : (qtrArr.length ? qtrArr[qtrArr.length - 1] : {});
-      const latestQtrRow = qtrArr.length ? qtrArr[qtrArr.length - 1] : {};
-      const latestEq = Number(latestQtrRow.tbv || latestRow.tbv || 0);
-      const recent4Q = qtrArr.slice(-4);
-      const ttmRev = recent4Q.length ? recent4Q.reduce((acc, r) => acc + (Number(r.rev) || 0), 0) : 0;
-      const ttmEps = recent4Q.length === 4 ? recent4Q.reduce((acc, r) => acc + (Number(r.eps) || 0), 0) : 0;
-
-      let perVal = Number(f.per || latestRow.per || 0);
-      if (perVal <= 0 && price > 0 && ttmEps > 0) {
-        perVal = price / ttmEps;
-      }
-
-      let marcapVal = Number(f.marcap || 0);
-      let pbrVal = Number(f.pbr || latestRow.pbr || 0);
-      if (pbrVal <= 0 && marcapVal > 0 && latestEq > 0) {
-        pbrVal = marcapVal / latestEq;
-      }
-
-      let psrVal = Number(f.psr || latestRow.psr || 0);
-      if (psrVal <= 0 && marcapVal > 0) {
-        const revRef = Number(latestRow.rev || 0) > 0 ? Number(latestRow.rev) : ttmRev;
-        if (revRef > 0) psrVal = marcapVal / revRef;
-      }
-
-      let roeVal = Number(f.roe || latestRow.roe || 0);
-      let opmVal = (f.opMargin !== undefined && f.opMargin !== null) ? Number(f.opMargin) : (latestRow.opMargin ?? null);
-      let debtVal = (f.debtRatio !== undefined && f.debtRatio !== null) ? Number(f.debtRatio) : (latestRow.debtRatio ?? null);
 
       return {
         ticker: tk,
         name: displayName,
         market,
-        candles: cs,
-        monthlyPrices: derivedMonthly,
         price,
         prevClose,
         dayPct,
         tradingValue,
+        marcap,
         high52,
         low52,
         drawdown52,
@@ -854,22 +831,119 @@
         dist200W,
         dist10M,
         signals,
-        per: perVal,
-        forwardPe: Number(f.forwardPe || 0),
-        pbr: pbrVal,
-        psr: psrVal,
-        roe: roeVal,
-        opMargin: opmVal,
-        debtRatio: debtVal,
-        divYield: Number(f.divYield || 0),
-        marcap: marcapVal,
+        per,
+        forwardPe,
+        pbr,
+        psr,
+        roe: isFinite(Number(roe)) ? Number(roe) : 0,
+        opMargin: (opMargin !== null && isFinite(Number(opMargin))) ? Number(opMargin) : null,
+        debtRatio: (debtRatio !== null && isFinite(Number(debtRatio))) ? Number(debtRatio) : null,
+        divYield,
         target: f.target || null,
-        history: histArr,
-        quarterlyHistory: qtrArr,
-        investorTrends: f.investorTrends || raw.investorTrends || [],
-        buybacks: f.buybacks || [],
-        news: f.news || raw.news || []
+        candles: cs,
+        monthlyPrices: derivedMonthly,
+        history,
+        quarterlyHistory,
+        buybacks: Array.isArray(f.buybacks) ? f.buybacks : [],
+        investorTrends: Array.isArray(f.investorTrends) ? f.investorTrends : [],
+        news: Array.isArray(f.news) ? f.news : []
       };
+    }
+
+    function initSampleStocks() {
+      const makeQtrSample = (baseRev, baseOpm, baseRoe, basePer, basePbr) => {
+        const out = [];
+        const qs = [
+          '22.1Q', '22.2Q', '22.3Q', '22.4Q',
+          '23.1Q', '23.2Q', '23.3Q', '23.4Q',
+          '24.1Q', '24.2Q', '24.3Q', '24.4Q',
+          '25.1Q', '25.2Q', '25.3Q', '25.4Q',
+          '26.1Q', '26.2Q', '26.3Q', '26.4Q'
+        ];
+        qs.forEach((lbl, idx) => {
+          const yr = 2022 + Math.floor(idx / 4);
+          const q = (idx % 4) + 1;
+          const mo = String(q * 3).padStart(2, '0');
+          const g = 0.55 + idx * 0.045;
+          out.push({
+            year: yr,
+            label: lbl,
+            endDate: `${yr}-${mo}-28`,
+            filedDate: `${yr}-${mo}-29`,
+            rev: +(baseRev * g).toFixed(2),
+            eps: +(1.2 + idx * 0.25).toFixed(2),
+            roe: +(baseRoe + (idx - 10) * 1.1).toFixed(1),
+            roic: +(baseRoe * 0.8 + (idx - 10) * 0.9).toFixed(1),
+            fcf: +(baseRev * g * 0.24).toFixed(2),
+            per: +Math.max(6, basePer - idx * 0.3).toFixed(1),
+            pbr: +(basePbr + idx * 0.15).toFixed(2),
+            psr: +(basePbr * 0.85 + idx * 0.1).toFixed(2),
+            debtRatio: +(45 - idx * 0.5).toFixed(1),
+            currentRatio: +(150 + idx * 2).toFixed(1),
+            opMargin: +(baseOpm + (idx - 8) * 0.8).toFixed(1),
+            rps: +(12 + idx * 1.1).toFixed(2),
+            grossMargin: +(baseOpm + 16).toFixed(1),
+            sga: +(baseRev * g * 0.09).toFixed(2),
+            tbv: +(baseRev * 0.8).toFixed(2)
+          });
+        });
+        return out;
+      };
+
+      const seedMap = {
+        NVDA: {
+          name: '엔비디아',
+          market: 'US',
+          candles: makeSampleCandles(127.53, 260),
+          summary: { price: 127.53, prevClose: 125.57, dayPct: 1.56, tradingValue: 34770000000, high52: 153.13, low52: 86.62, drawdown52: -16.7, ret3y: 170, rsiD: 46.2, ma200D: 124.8, ma200W: 82.4, ma10M: 121.5, lastDate: '2026-12-11' },
+          fundamentals: {
+            per: 37.9, forwardPe: 24.5, pbr: 28.4, psr: 19.2, roe: 117.9, opMargin: 62.1, debtRatio: 21.4, divYield: 0.03, marcap: 3120000000000,
+            target: { low: 115, mean: 172.5, high: 220, count: 52 },
+            quarterlyHistory: makeQtrSample(28e9, 58.0, 95.0, 42.0, 26.0),
+            history: makeQtrSample(110e9, 60.0, 105.0, 38.0, 28.0).slice(-5),
+            buybacks: [
+              { who: 'NVIDIA Corp 자사주 매입 (SEC 10-Q)', when: '2026-11-20', amount: 8500000000, side: 'BUY', kind: '자사주 매입', sourceUrl: 'https://www.sec.gov/edgar/browse/?CIK=0001045810', sourceName: 'SEC EDGAR' },
+              { who: 'NVIDIA Corp 자사주 매입 (SEC 10-Q)', when: '2026-08-28', amount: 7200000000, side: 'BUY', kind: '자사주 매입', sourceUrl: 'https://www.sec.gov/edgar/browse/?CIK=0001045810', sourceName: 'SEC EDGAR' }
+            ],
+            news: [{ title: '엔비디아 차세대 AI 가속기 데이터센터 출하 견조', link: 'https://finance.yahoo.com/quote/NVDA', pubLabel: 'Reuters · 2026-12-11' }]
+          }
+        },
+        AAPL: {
+          name: '애플',
+          market: 'US',
+          candles: makeSampleCandles(246.80, 260),
+          summary: { price: 246.80, prevClose: 244.10, dayPct: 1.11, tradingValue: 11800000000, high52: 260.10, low52: 196.00, drawdown52: -5.1, ret3y: 68, rsiD: 54.0, ma200D: 229.4, ma200W: 194.2, ma10M: 235.1, lastDate: '2026-12-11' },
+          fundamentals: {
+            per: 33.4, forwardPe: 29.1, pbr: 48.2, psr: 8.9, roe: 147.2, opMargin: 31.8, debtRatio: 148.5, divYield: 0.42, marcap: 3740000000000,
+            target: { low: 200, mean: 262.0, high: 300, count: 44 },
+            quarterlyHistory: makeQtrSample(95e9, 31.0, 140.0, 34.0, 45.0),
+            history: makeQtrSample(395e9, 31.5, 145.0, 33.4, 48.2).slice(-5),
+            buybacks: [
+              { who: 'Apple Inc 자사주 매입 (SEC 10-K)', when: '2026-11-01', amount: 24900000000, side: 'BUY', kind: '자사주 매입', sourceUrl: 'https://www.sec.gov/edgar/browse/?CIK=0000320193', sourceName: 'SEC EDGAR' }
+            ],
+            news: [{ title: '애플 온디바이스 AI 생태계 및 서비스 매출 최고치 경신', link: 'https://finance.yahoo.com/quote/AAPL', pubLabel: 'Bloomberg · 2026-12-11' }]
+          }
+        },
+        '000660.KS': {
+          name: 'SK하이닉스',
+          market: 'KR',
+          candles: makeSampleCandles(1165000, 260),
+          summary: { price: 1165000, prevClose: 1142000, dayPct: 2.01, tradingValue: 3910000000000, high52: 1320000, low52: 680000, drawdown52: -11.7, ret3y: 862, rsiD: 49.5, ma200D: 1095000, ma200W: 620000, ma10M: 1120000, lastDate: '2026-12-11' },
+          fundamentals: {
+            per: 11.2, forwardPe: 6.8, pbr: 3.45, psr: 4.9, roe: 42.6, opMargin: 41.2, debtRatio: 44.1, divYield: 0.85, marcap: 821530000000000,
+            target: { low: 980000, mean: 1420000, high: 1650000, count: 28 },
+            quarterlyHistory: makeQtrSample(18e12, 38.0, 39.0, 12.0, 3.2),
+            history: makeQtrSample(72e12, 40.0, 42.0, 11.2, 3.45).slice(-5),
+            buybacks: [
+              { who: 'SK하이닉스 자기주식 취득 공시', when: '2026-09-30', amount: 420000000000, side: 'BUY', kind: '자사주 매입', sourceUrl: 'https://finance.naver.com/item/news_notice.naver?code=000660', sourceName: '금감원 DART' }
+            ],
+            news: [{ title: 'SK하이닉스, AI 메모리 서버향 고부가 HBM4 출하 확대', link: 'https://finance.naver.com/item/main.naver?code=000660', pubLabel: '연합뉴스 · 2026-12-11' }]
+          }
+        }
+      };
+
+      analyzedStocks = Object.entries(seedMap).map(([tk, raw]) => computeStockAnalytics(tk, raw));
+      updateWatchlistBadge();
     }
 
     function applyDbPayload(payload, isFull = false) {
@@ -877,124 +951,119 @@
       if (payload.updated_at) dbUpdatedAt = payload.updated_at;
 
       if (payload.macro && typeof payload.macro === 'object') {
-        const keyMap = { SPX: 'SPX', SP500: 'SPX', NDX: 'NDX', NASDAQ: 'NDX', KOSPI: 'KOSPI', KOSDAQ: 'KOSDAQ', VIX: 'VIX', USDKRW: 'USDKRW', US10Y: 'US10Y', WTI: 'WTI' };
-        Object.entries(payload.macro).forEach(([k, obj]) => {
-          const id = keyMap[k] || k;
-          const m = macroIndices.find(x => x.id === id);
-          if (!m || !obj) return;
-          const val = Number(obj.value);
-          const chg = Number(obj.changePct || 0);
+        macroIndices.forEach(m => {
+          const src = payload.macro[m.id] || payload.macro[m.label];
+          if (!src) return;
+          const val = Number(src.value ?? src.price);
+          const chg = Number(src.changePct ?? src.change_pct);
           if (isFinite(val) && val > 0) {
-            if (id === 'USDKRW') currentUsdKrwRate = val;
             m.value = m.fmt(val);
-            m.change = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
-            m.up = chg >= 0;
-            if (m.status !== 'LIVE') m.status = 'DB';
+            m.status = 'DB';
+            if (isFinite(chg)) {
+              m.change = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
+              m.up = chg >= 0;
+            } else {
+              m.change = 'DB종가';
+            }
+            if (m.id === 'USDKRW' && val > 900 && val < 2500) currentUsdKrwRate = val;
           }
         });
-        renderMacroBanner();
       }
 
       if (Array.isArray(payload.releases) && payload.releases.length) {
-        macroReleases = payload.releases;
-        renderMacroReleases();
+        macroReleases = payload.releases.slice(0, 5);
       }
 
       const rawStocks = payload.stocks || {};
       const entries = Array.isArray(rawStocks)
-        ? rawStocks.map(item => [item.ticker, item])
+        ? rawStocks.map(s => [s.ticker, s])
         : Object.entries(rawStocks);
+      if (!entries.length) return analyzedStocks.length;
 
-      if (!entries.length) return 0;
-      const existingMap = new Map(analyzedStocks.map(s => [s.ticker, s]));
+      const existingByTk = new Map(analyzedStocks.map(s => [s.ticker, s]));
       const nextList = [];
-
-      for (const [tk, raw] of entries) {
-        if (!tk || !raw) continue;
-        const prev = existingMap.get(tk);
-        if (!isFull && prev && prev.candles && prev.candles.length && (!raw.candles || !raw.candles.length)) {
-          raw.candles = prev.candles;
-          raw.monthlyPrices = prev.monthlyPrices;
-          raw.fundamentals = { ...(prev.fundamentals || {}), ...(raw.fundamentals || {}), history: prev.history, quarterlyHistory: prev.quarterlyHistory, buybacks: prev.buybacks, investorTrends: prev.investorTrends, news: prev.news };
-        }
-        nextList.push(computeStockAnalytics(tk, raw));
+      for (const [tk, item] of entries) {
+        if (!tk || !item) continue;
+        const prev = existingByTk.get(tk);
+        const mergedRaw = {
+          ...item,
+          candles: (Array.isArray(item.candles) && item.candles.length) ? item.candles : (prev?.candles || []),
+          monthlyPrices: (Array.isArray(item.monthlyPrices) && item.monthlyPrices.length) ? item.monthlyPrices : (prev?.monthlyPrices || []),
+          fundamentals: {
+            ...(prev ? {
+              per: prev.per, forwardPe: prev.forwardPe, pbr: prev.pbr, psr: prev.psr,
+              roe: prev.roe, opMargin: prev.opMargin, debtRatio: prev.debtRatio,
+              divYield: prev.divYield, marcap: prev.marcap, target: prev.target,
+              history: prev.history, quarterlyHistory: prev.quarterlyHistory,
+              buybacks: prev.buybacks, investorTrends: prev.investorTrends, news: prev.news
+            } : {}),
+            ...(item.fundamentals || {})
+          }
+        };
+        nextList.push(computeStockAnalytics(tk, mergedRaw));
       }
-
-      analyzedStocks = nextList;
-      if (isFull) isFullDbLoaded = true;
+      if (nextList.length) {
+        analyzedStocks = nextList;
+        if (isFull) isFullDbLoaded = true;
+      }
       updateWatchlistBadge();
-      return nextList.length;
+      if (currentTab === 'DETAIL' && currentTicker) renderStockDetail();
+      return analyzedStocks.length;
     }
 
-    function initSampleStocks() {
-      const sampleRaw = {
-        'NVDA': {
-          name: '엔비디아', market: 'US', candles: makeSampleCandles(135.4),
-          fundamentals: {
-            per: 36.2, forwardPe: 24.5, pbr: 32.1, psr: 21.4, roe: 112.5, opMargin: 62.1, debtRatio: 18.4, divYield: 0.03, marcap: 3320000000000,
-            target: { low: 120, mean: 168, high: 210, count: 52 },
-            quarterlyHistory: [
-              { label: '25.4Q', filedDate: '2026-02-25', rev: 39300000000, eps: 0.89, roe: 108, roic: 86, fcf: 15500000000, per: 38, pbr: 31, psr: 21, debtRatio: 19, opMargin: 61.5 },
-              { label: '26.1Q', filedDate: '2026-05-28', rev: 44100000000, eps: 0.96, roe: 110, roic: 88, fcf: 18200000000, per: 37, pbr: 31.5, psr: 21.2, debtRatio: 18.8, opMargin: 62.0 },
-              { label: '26.2Q', filedDate: '2026-08-26', rev: 48500000000, eps: 1.05, roe: 112.5, roic: 90, fcf: 20100000000, per: 36.2, pbr: 32.1, psr: 21.4, debtRatio: 18.4, opMargin: 62.1 }
-            ],
-            buybacks: [{ who: 'NVDA 분기 자사주 매입 (SEC 10-Q)', when: '2026-08-26', amount: 8500000000, side: 'BUY', kind: '자사주 매입', sourceUrl: 'https://www.sec.gov/edgar/browse/?CIK=0001045810', sourceName: 'SEC EDGAR' }]
-          }
-        },
-        'AAPL': {
-          name: '애플', market: 'US', candles: makeSampleCandles(232.8),
-          fundamentals: {
-            per: 33.4, forwardPe: 28.9, pbr: 48.2, psr: 8.9, roe: 145.0, opMargin: 31.5, debtRatio: 142.0, divYield: 0.44, marcap: 3540000000000,
-            target: { low: 195, mean: 252, high: 300, count: 44 },
-            quarterlyHistory: [
-              { label: '26.1Q', filedDate: '2026-01-30', rev: 124300000000, eps: 2.40, roe: 142, roic: 58, fcf: 27000000000, per: 34, pbr: 47, psr: 9.0, debtRatio: 145, opMargin: 31.8 },
-              { label: '26.2Q', filedDate: '2026-05-01', rev: 95400000000, eps: 1.65, roe: 145, roic: 60, fcf: 21500000000, per: 33.4, pbr: 48.2, psr: 8.9, debtRatio: 142, opMargin: 31.5 }
-            ],
-            buybacks: [{ who: 'AAPL 분기 자사주 매입 (SEC 10-Q)', when: '2026-05-01', amount: 23500000000, side: 'BUY', kind: '자사주 매입', sourceUrl: 'https://www.sec.gov/edgar/browse/?CIK=0000320193', sourceName: 'SEC EDGAR' }]
-          }
-        },
-        '000660.KS': {
-          name: 'SK하이닉스', market: 'KR', candles: makeSampleCandles(218000),
-          fundamentals: {
-            per: 9.8, forwardPe: 6.4, pbr: 2.15, psr: 2.4, roe: 28.4, opMargin: 34.2, debtRatio: 48.5, divYield: 0.92, marcap: 158700000000000,
-            target: { low: 190000, mean: 265000, high: 310000, count: 26 },
-            quarterlyHistory: [
-              { label: '26.1Q', filedDate: '2026-05-15', rev: 17600000000000, eps: 6800, roe: 27.1, roic: 21.4, fcf: 3800000000000, per: 10.2, pbr: 2.2, psr: 2.5, debtRatio: 50, opMargin: 33.5 },
-              { label: '26.2Q', filedDate: '2026-08-14', rev: 19200000000000, eps: 7450, roe: 28.4, roic: 22.8, fcf: 4400000000000, per: 9.8, pbr: 2.15, psr: 2.4, debtRatio: 48.5, opMargin: 34.2 }
-            ]
-          }
-        }
-      };
-      applyDbPayload({ updated_at: '샘플 기준', stocks: sampleRaw }, false);
-    }
-
-    // ==================== 4. RESILIENT NETWORK & DIAGNOSTICS ====================
+    // ==================== 4. SYNC HUD, LOGS & STREAMING PIPELINE ====================
     function appendSyncLog(msg, level = 'INFO') {
-      const ts = new Date().toTimeString().slice(0, 8);
+      const now = new Date();
+      const ts = now.toTimeString().slice(0, 8);
       syncTracker.logs.push(`[${ts}] [${level}] ${msg}`);
       if (syncTracker.logs.length > 80) syncTracker.logs.shift();
-      const box = document.getElementById('sync-log-console');
-      if (box) {
-        box.textContent = syncTracker.logs.join('\n');
-        box.scrollTop = box.scrollHeight;
+      const pre = document.getElementById('sync-log-console');
+      if (pre) {
+        pre.textContent = syncTracker.logs.join('\n');
+        pre.scrollTop = pre.scrollHeight;
       }
     }
 
     function copySyncLogs() {
-      navigator.clipboard?.writeText(syncTracker.logs.join('\n'));
-      showToast('상세 수신 로그가 클립보드에 복사되었습니다.');
+      const text = syncTracker.logs.join('\n');
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+      showToast('수신 로그가 클립보드에 복사되었습니다.');
     }
 
     function renderSyncHud() {
-      const stepsEl = document.getElementById('sync-steps-list');
-      if (stepsEl) {
-        stepsEl.innerHTML = syncTracker.steps.map(st => {
-          const icon = st.status === 'DONE' ? '✅' : (st.status === 'ERR' ? '⚠️' : (st.status === 'RUN' ? '⏳' : '⏸️'));
-          const col = st.status === 'DONE' ? 'text-emerald-400' : (st.status === 'ERR' ? 'text-rose-400' : (st.status === 'RUN' ? 'text-blue-300' : 'text-slate-400'));
+      const badge = document.getElementById('db-status-badge');
+      const spin = document.getElementById('db-status-spin');
+      const txt = document.getElementById('db-status-text');
+      const hasErr = syncTracker.errors.length > 0;
+
+      if (spin) spin.classList.toggle('hidden', !syncTracker.active);
+      if (badge && txt) {
+        if (syncTracker.active) {
+          badge.className = 'px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/40 text-blue-300 text-[11px] font-extrabold truncate flex items-center gap-1.5 hover:brightness-110 transition';
+          txt.textContent = `동기화 중 (${analyzedStocks.length}종목)`;
+        } else if (hasErr) {
+          badge.className = 'px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-extrabold truncate flex items-center gap-1.5 hover:brightness-110 transition';
+          txt.textContent = `⚠️ ${analyzedStocks.length}종목 · 일부 지연`;
+        } else {
+          badge.className = 'px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-extrabold truncate flex items-center gap-1.5 hover:brightness-110 transition';
+          txt.textContent = `✅ ${analyzedStocks.length}종목 · 수신완료`;
+        }
+      }
+
+      const stepsBox = document.getElementById('sync-steps-list');
+      if (stepsBox) {
+        stepsBox.innerHTML = syncTracker.steps.map(st => {
+          const icon = st.status === 'DONE' ? '✅' : (st.status === 'ERR' ? '⚠️' : (st.status === 'RUN' ? '⏳' : '⬜'));
+          const col = st.status === 'DONE' ? 'text-emerald-400' : (st.status === 'ERR' ? 'text-rose-400' : (st.status === 'RUN' ? 'text-blue-300' : 'text-slate-500'));
           return `
-            <div class="flex items-center justify-between gap-2 py-0.5">
+            <div class="flex items-center justify-between gap-2">
               <span class="text-slate-200 font-bold truncate">${icon} ${st.label}</span>
-              <span class="${col} font-extrabold shrink-0 whitespace-nowrap">${st.detail}</span>
+              <span class="${col} font-extrabold whitespace-nowrap shrink-0">${st.detail}</span>
             </div>
           `;
         }).join('');
@@ -1003,58 +1072,18 @@
       const diagBox = document.getElementById('sync-diag-box');
       const diagList = document.getElementById('sync-diag-list');
       if (diagBox && diagList) {
-        if (syncTracker.errors.length) {
-          diagBox.classList.remove('hidden');
-          diagList.innerHTML = syncTracker.errors.map(e => `<li>${escapeHtml(e)}</li>`).join('');
-        } else {
+        if (!syncTracker.errors.length) {
           diagBox.classList.add('hidden');
           diagList.innerHTML = '';
-        }
-      }
-
-      const badge = document.getElementById('db-status-badge');
-      const spin = document.getElementById('db-status-spin');
-      const txt = document.getElementById('db-status-text');
-      if (badge && txt) {
-        if (syncTracker.active) {
-          spin?.classList.remove('hidden');
-          badge.className = 'px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/40 text-blue-300 text-[11px] font-extrabold truncate flex items-center gap-1.5';
-          txt.textContent = '데이터 수신중...';
-        } else if (syncTracker.errors.length) {
-          spin?.classList.add('hidden');
-          badge.className = 'px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-extrabold truncate flex items-center gap-1.5';
-          txt.textContent = `${analyzedStocks.length}종목 · 일부 지연`;
         } else {
-          spin?.classList.add('hidden');
-          badge.className = 'px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[11px] font-extrabold truncate flex items-center gap-1.5';
-          txt.textContent = `${analyzedStocks.length}종목 · 수신완료`;
+          diagBox.classList.remove('hidden');
+          diagList.innerHTML = syncTracker.errors.map(e => `<li>${escapeHtml(e)}</li>`).join('');
         }
       }
     }
 
-    function setSyncStep(id, status, detail, pct = null, eta = null, errMsg = null) {
-      const st = syncTracker.steps.find(x => x.id === id);
-      if (st) {
-        st.status = status;
-        st.detail = detail;
-      }
-      if (errMsg && !syncTracker.errors.includes(errMsg)) {
-        syncTracker.errors.push(errMsg);
-      }
-      if (pct !== null) {
-        const bar = document.getElementById('sync-progress-bar');
-        const pctEl = document.getElementById('sync-progress-pct');
-        if (bar) bar.style.width = `${pct}%`;
-        if (pctEl) pctEl.textContent = `${Math.round(pct)}%`;
-      }
-      if (eta !== null) {
-        const etaEl = document.getElementById('sync-progress-eta');
-        if (etaEl) etaEl.textContent = `예상 대기시간: ${eta}`;
-      }
-      renderSyncHud();
-    }
-
-    async function fetchTextParallelRace(targetUrl, timeoutMs = 6000) {
+    // ==================== 5. NETWORK FETCHERS & DATA SYNC PIPELINE ====================
+    async function fetchTextParallelRace(targetUrl, timeoutMs = 6500) {
       const enc = encodeURIComponent(targetUrl);
       const proxies = [
         `https://api.allorigins.win/raw?url=${enc}`,
@@ -1065,375 +1094,370 @@
         const ctrl = new AbortController();
         const tid = setTimeout(() => ctrl.abort(), timeoutMs);
         try {
-          const res = await fetch(pUrl, { signal: ctrl.signal, cache: 'no-store' });
+          const res = await fetch(pUrl, { signal: ctrl.signal });
           clearTimeout(tid);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const txt = await res.text();
-          if (!txt || txt.length < 10) throw new Error('empty');
+          if (!txt || txt.trim().length < 2) throw new Error('empty');
           return txt;
-        } catch (e) {
+        } catch (err) {
           clearTimeout(tid);
-          throw e;
+          throw err;
         }
       }));
     }
 
     async function fetchGzipJsonStream(url, onProgress) {
-      const res = await fetch(`${url}?t=${Date.now()}`, { cache: 'no-store' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const total = Number(res.headers.get('Content-Length')) || 0;
-      const reader = res.body ? res.body.getReader() : null;
-      const chunks = [];
-      let received = 0;
-
-      if (reader) {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          chunks.push(value);
-          received += value.byteLength;
+      const ctrl = new AbortController();
+      const tid = setTimeout(() => ctrl.abort(), 25000);
+      try {
+        const res = await fetch(`${url}?t=${Date.now()}`, { cache: 'no-store', signal: ctrl.signal });
+        clearTimeout(tid);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const total = Number(res.headers.get('Content-Length')) || 0;
+        let received = 0;
+        const chunks = [];
+        if (res.body && res.body.getReader) {
+          const reader = res.body.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            received += value.byteLength;
+            if (onProgress) onProgress(received, total);
+          }
+        } else {
+          const buf = await res.arrayBuffer();
+          chunks.push(new Uint8Array(buf));
+          received = buf.byteLength;
           if (onProgress) onProgress(received, total);
         }
-      } else {
-        const buf = await res.arrayBuffer();
-        chunks.push(new Uint8Array(buf));
-        received = buf.byteLength;
-        if (onProgress) onProgress(received, total);
+        const blob = new Blob(chunks);
+        if (typeof DecompressionStream !== 'undefined') {
+          try {
+            const ds = new DecompressionStream('gzip');
+            const text = await new Response(blob.stream().pipeThrough(ds)).text();
+            return JSON.parse(text);
+          } catch (gzErr) {
+            return JSON.parse(await blob.text());
+          }
+        }
+        return JSON.parse(await blob.text());
+      } catch (err) {
+        clearTimeout(tid);
+        throw err;
       }
-
-      const blob = new Blob(chunks);
-      if (typeof DecompressionStream !== 'undefined') {
-        const ds = new DecompressionStream('gzip');
-        const text = await new Response(blob.stream().pipeThrough(ds)).text();
-        return JSON.parse(text);
-      }
-      return JSON.parse(await blob.text());
     }
 
-    async function fetchSingleStooqOrYahoo(stooqSym, yahooSym, naverWorldSym) {
-      const tasks = [];
-      if (naverWorldSym) {
-        tasks.push((async () => {
-          const txt = await fetchTextParallelRace(`https://api.stock.naver.com/index/${naverWorldSym}/basic`, 5000);
-          const j = JSON.parse(txt);
-          const p = Number(String(j.closePrice || '').replace(/,/g, ''));
-          const c = Number(String(j.fluctuationsRatio || '').replace(/,/g, ''));
-          if (!isFinite(p) || p <= 0) throw new Error('naver world invalid');
-          return { price: p, changePct: isFinite(c) ? c : null };
-        })());
+    function setSyncProgress(pct, title, sub, eta) {
+      const bar = document.getElementById('sync-progress-bar');
+      const pctEl = document.getElementById('sync-progress-pct');
+      const tEl = document.getElementById('sync-modal-title');
+      const sEl = document.getElementById('sync-modal-subtitle');
+      const eEl = document.getElementById('sync-progress-eta');
+      if (bar && pct != null) bar.style.width = `${Math.min(100, Math.max(0, pct))}%`;
+      if (pctEl && pct != null) pctEl.textContent = `${Math.round(pct)}%`;
+      if (tEl && title) tEl.textContent = title;
+      if (sEl && sub) sEl.textContent = sub;
+      if (eEl && eta) eEl.textContent = eta;
+    }
+
+    function setStepState(stepId, status, detail) {
+      const st = syncTracker.steps.find(x => x.id === stepId);
+      if (st) {
+        st.status = status;
+        st.detail = detail;
       }
-      if (yahooSym) {
-        tasks.push((async () => {
-          const txt = await fetchTextParallelRace(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSym)}?interval=1d&range=5d`, 5500);
-          const j = JSON.parse(txt);
-          const r0 = j?.chart?.result?.[0];
+      renderSyncHud();
+    }
+
+    async function syncLiveMacroIndices(onlyIds = null) {
+      const targetSet = onlyIds ? new Set(onlyIds) : null;
+
+      // 1. Live USD/KRW FX Rate (Direct CORS-enabled API)
+      if (!targetSet || targetSet.has('USDKRW')) {
+        const fxItem = macroIndices.find(m => m.id === 'USDKRW');
+        try {
+          const r = await fetch('https://open.er-api.com/v6/latest/USD');
+          const d = await r.json();
+          const krw = Number(d?.rates?.KRW);
+          if (krw > 900 && krw < 2500) {
+            currentUsdKrwRate = krw;
+            if (fxItem) {
+              fxItem.value = fxItem.fmt(krw);
+              fxItem.status = 'LIVE';
+              try {
+                const prevDt = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
+                const fr = await fetch(`https://api.frankfurter.dev/v1/${prevDt}?base=USD&symbols=KRW`);
+                const fd = await fr.json();
+                const prevKrw = Number(fd?.rates?.KRW);
+                if (prevKrw > 900 && prevKrw < 2500) {
+                  const pct = ((krw - prevKrw) / prevKrw) * 100;
+                  fxItem.change = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+                  fxItem.up = pct >= 0;
+                } else if (fxItem.change === '-') {
+                  fxItem.change = '실시간';
+                }
+              } catch (e) {
+                if (fxItem.change === '-') fxItem.change = '실시간';
+              }
+            }
+            appendSyncLog(`원/달러 실시간 환율 동기화 완료 (${krw.toFixed(2)}원)`, 'OK');
+          }
+        } catch (e) {
+          if (fxItem && fxItem.status !== 'DB') fxItem.status = 'ERR';
+        }
+      }
+
+      // 2. Remaining 7 Global Indices (Keep DB snapshot silently if public proxy is slow)
+      const yahooSymbols = {
+        SPX: '%5EGSPC',
+        NDX: '%5EIXIC',
+        KOSPI: '%5EKS11',
+        KOSDAQ: '%5EKQ11',
+        VIX: '%5EVIX',
+        US10Y: '%5ETNX',
+        WTI: 'CL%3DF'
+      };
+
+      await Promise.allSettled(Object.entries(yahooSymbols).map(async ([id, sym]) => {
+        if (targetSet && !targetSet.has(id)) return;
+        const item = macroIndices.find(m => m.id === id);
+        if (!item) return;
+        try {
+          const url = `https://query1.finance.yahoo.com/v8/finance/chart/${sym}?interval=1d&range=5d`;
+          const raw = await fetchTextParallelRace(url, 5500);
+          const json = JSON.parse(raw);
+          const r0 = json?.chart?.result?.[0];
           const closes = (r0?.indicators?.quote?.[0]?.close || []).map(Number).filter(v => isFinite(v) && v > 0);
           const cur = Number(r0?.meta?.regularMarketPrice || (closes.length ? closes[closes.length - 1] : 0));
-          const prev = closes.length >= 2 ? closes[closes.length - 2] : cur;
-          if (!isFinite(cur) || cur <= 0) throw new Error('yahoo invalid');
-          return { price: cur, changePct: prev > 0 ? ((cur - prev) / prev) * 100 : 0 };
-        })());
+          const prev = closes.length >= 2 ? closes[closes.length - 2] : (Number(r0?.meta?.regularMarketPreviousClose) || cur);
+          if (cur > 0) {
+            const chg = prev > 0 ? ((cur - prev) / prev) * 100 : 0;
+            item.value = item.fmt(cur);
+            item.change = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
+            item.up = chg >= 0;
+            item.status = 'LIVE';
+          }
+        } catch (e) {
+          if (item.status !== 'DB' && item.status !== 'LIVE') {
+            item.status = 'ERR';
+            item.value = '수신지연';
+          }
+        }
+      }));
+
+      renderMacroBanner();
+      const okCnt = macroIndices.filter(m => m.status === 'LIVE' || m.status === 'DB').length;
+      const errItems = macroIndices.filter(m => m.status === 'ERR');
+      if (errItems.length === 0) {
+        setStepState('macro', 'DONE', `8/8개 완료 (1$=${currentUsdKrwRate.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원)`);
+      } else {
+        setStepState('macro', 'ERR', `${okCnt}/8개 완료 (${errItems.length}개 지연)`);
+        syncTracker.errors.push(`일부 글로벌 지수 조회 지연: ${errItems.map(x => x.label).join(', ')}`);
       }
-      if (stooqSym) {
-        tasks.push((async () => {
-          const txt = await fetchTextParallelRace(`https://stooq.com/q/l/?s=${encodeURIComponent(stooqSym)}&f=sd2t2ohlc&h&e=csv`, 5500);
-          const lines = txt.trim().split('\n');
-          if (lines.length < 2) throw new Error('stooq invalid');
-          const cols = lines[1].split(',');
-          const open = Number(cols[3]);
-          const close = Number(cols[6]);
-          if (!isFinite(close) || close <= 0) throw new Error('stooq close invalid');
-          return { price: close, changePct: open > 0 ? ((close - open) / open) * 100 : null };
-        })());
-      }
-      return Promise.any(tasks);
     }
 
-    async function runDataPipeline(forceRefresh = false) {
+    async function fetchLiveMacroReleases() {
+      const rssUrl = 'https://news.google.com/rss/search?q=FOMC+%EA%B8%B0%EC%A4%80%EA%B8%88%EB%A6%AC+OR+%ED%95%9C%EA%B5%AD%EC%9D%80%ED%96%89+%EA%B8%B0%EC%A4%80%EA%B8%88%EB%A6%AC+OR+%EB%AF%B8%EA%B5%AD+CPI&hl=ko&gl=KR&ceid=KR:ko';
+      const enc = encodeURIComponent(rssUrl);
+      try {
+        const items = await Promise.any([
+          (async () => {
+            const r = await fetch(`https://api.rss2json.com/v1/api.json?rss_url=${enc}`);
+            const j = await r.json();
+            if (j.status !== 'ok' || !Array.isArray(j.items) || !j.items.length) throw new Error('rss2json empty');
+            return j.items.slice(0, 4).map(it => ({
+              title: (it.title || '').trim(),
+              actual: '실시간 속보',
+              forecast: '매크로',
+              date: String(it.pubDate || '').slice(0, 10) || dbUpdatedAt,
+              link: it.link || '#'
+            }));
+          })(),
+          (async () => {
+            const xml = await fetchTextParallelRace(rssUrl, 6000);
+            const doc = new DOMParser().parseFromString(xml, 'text/xml');
+            const parsed = Array.from(doc.querySelectorAll('item')).slice(0, 4).map(it => ({
+              title: (it.querySelector('title')?.textContent || '').trim(),
+              actual: '실시간 속보',
+              forecast: '매크로',
+              date: (it.querySelector('pubDate')?.textContent || '').trim().slice(0, 16) || dbUpdatedAt,
+              link: (it.querySelector('link')?.textContent || '#').trim()
+            })).filter(x => x.title);
+            if (!parsed.length) throw new Error('xml empty');
+            return parsed;
+          })()
+        ]);
+        if (items && items.length) {
+          macroReleases = [
+            { title: '미 연준 FOMC · 한은 기준금리', actual: '4.50% / 2.75%', forecast: '기준 정책금리', date: '공식 기준' },
+            ...items.slice(0, 3)
+          ];
+          const stEl = document.getElementById('macro-news-status');
+          if (stEl) stEl.textContent = '실시간 속보 연동됨';
+          setStepState('news', 'DONE', `실시간 수신 완료 (${items.length}건)`);
+          appendSyncLog(`매크로 뉴스 피드 수신 완료 (${items.length}건)`, 'OK');
+          renderMacroReleases();
+          return;
+        }
+      } catch (e) {}
+
+      if (macroReleases.length > 1) {
+        setStepState('news', 'DONE', `DB 스냅샷 사용 (${macroReleases.length}건)`);
+      } else {
+        setStepState('news', 'DONE', '기본 지표 표시');
+      }
+      renderMacroReleases();
+    }
+
+    async function runDataPipeline(forceFull = false) {
       syncTracker.active = true;
       syncTracker.errors = [];
       syncTracker.steps.forEach(s => { s.status = 'WAIT'; s.detail = '대기 중'; });
-      const startTs = performance.now();
+      renderSyncHud();
+      if (forceFull) openSyncModal();
+      appendSyncLog(forceFull ? '전체 강제 데이터 동기화 시작' : '자동 데이터 동기화 파이프라인 시작', 'INFO');
+      setSyncProgress(10, '시장 데이터 동기화 중...', '로컬 캐시 및 클라우드 인덱스를 확인하고 있습니다.', '예상 대기시간: 약 2초');
 
-      document.getElementById('sync-modal-icon').textContent = '⏳';
-      document.getElementById('sync-modal-title').textContent = '실시간 시장 데이터 수신 중...';
-      document.getElementById('sync-modal-subtitle').textContent = '캐시 확인 후 지수·뉴스·종목 DB를 동기화합니다.';
-      if (forceRefresh) openSyncModal();
-      appendSyncLog('자동 데이터 동기화 파이프라인 시작', 'INFO');
-
-      // Step 1: IndexedDB restore
-      setSyncStep('cache', 'RUN', '로컬 캐시 확인 중...', 10, '약 2초');
-      const cached = await idbGet('full_db_snapshot');
+      // Step 1: IndexedDB Cache Restore
+      setStepState('cache', 'RUN', '복원 중...');
+      const cached = await idbGet('sutock_full_db');
+      let cachedVersion = '';
       if (cached && cached.stocks) {
         const cnt = applyDbPayload(cached, true);
-        setSyncStep('cache', 'DONE', `로컬 캐시 복원 (${cnt}종목)`, 20, '약 1초');
+        cachedVersion = `${cached.updated_at || ''}|${cnt}`;
+        setStepState('cache', 'DONE', `로컬 캐시 복원 (${cnt}종목)`);
         appendSyncLog(`IndexedDB 캐시 복원 완료 (${cnt}종목)`, 'OK');
         renderAllViews();
       } else {
-        setSyncStep('cache', 'DONE', '초기 화면 준비 완료', 20, '약 2초');
+        setStepState('cache', 'DONE', '초기 샘플 준비 완료');
       }
+      setSyncProgress(25);
 
       // Step 2: Lightweight Index
-      setSyncStep('index', 'RUN', '경량 인덱스 수신 중...', 25, '약 1초');
-      let remoteKey = '';
+      setStepState('index', 'RUN', '수신 중...');
+      let remoteVersion = '';
       try {
-        const idxPayload = await fetchGzipJsonStream('./sutock_index.json.gz');
+        const idxPayload = await fetchGzipJsonStream('./sutock_index.json.gz', null);
         const cnt = applyDbPayload(idxPayload, false);
-        remoteKey = `${idxPayload.updated_at}|${cnt}`;
-        setSyncStep('index', 'DONE', `${cnt}종목 (${idxPayload.updated_at || dbUpdatedAt})`, 40, '약 1초');
-        appendSyncLog(`경량 인덱스 수신 완료 (${cnt}종목, 기준일 ${idxPayload.updated_at})`, 'OK');
+        remoteVersion = `${idxPayload.updated_at || dbUpdatedAt}|${cnt}`;
+        setStepState('index', 'DONE', `${cnt}종목 (${idxPayload.updated_at || dbUpdatedAt})`);
+        appendSyncLog(`경량 인덱스 수신 완료 (${cnt}종목, 기준일 ${idxPayload.updated_at || dbUpdatedAt})`, 'OK');
         renderAllViews();
       } catch (e) {
-        setSyncStep('index', 'DONE', '전체 DB로 대체 확인', 40, '약 1초');
-        appendSyncLog(`경량 인덱스 생략 (${e.message})`, 'INFO');
+        setStepState('index', 'DONE', '전체 DB로 대체 확인');
       }
+      setSyncProgress(45);
 
       // Step 3: Live FX & 8 Macro Indices
-      setSyncStep('macro', 'RUN', '환율·8대 지수 동기화 중...', 45, '약 1초');
-      await fetchLiveMacroBanner(forceRefresh);
+      setStepState('macro', 'RUN', '동기화 중...');
+      await syncLiveMacroIndices(null);
+      setSyncProgress(65);
 
-      // Step 4: Macro News
-      setSyncStep('news', 'RUN', '경제지표·뉴스 수신 중...', 65, '약 1초');
+      // Step 4: Macro Releases / News
+      setStepState('news', 'RUN', '조회 중...');
       await fetchLiveMacroReleases();
+      setSyncProgress(80);
 
-      // Step 5: Full 5Y/20Q DB
-      const cachedKey = cached ? `${cached.updated_at}|${Object.keys(cached.stocks || {}).length}` : '';
-      if (!forceRefresh && cached && remoteKey && cachedKey === remoteKey) {
-        setSyncStep('fulldb', 'DONE', `최신 캐시 유지 (${analyzedStocks.length}종목)`, 100, '완료');
+      // Step 5: Full 5Y / 20Q DB
+      const needsFullDownload = forceFull || !cached || !remoteVersion || cachedVersion !== remoteVersion;
+      if (!needsFullDownload) {
+        setStepState('fulldb', 'DONE', `최신 캐시 유지 (${analyzedStocks.length}종목 · ${dbUpdatedAt})`);
         appendSyncLog('전체 5년·20분기 DB 최신 상태 확인 (다운로드 생략)', 'OK');
       } else {
-        setSyncStep('fulldb', 'RUN', '전체 DB 다운로드 중...', 75, '약 2초');
+        setStepState('fulldb', 'RUN', '전체 DB 수신 중...');
         try {
           const fullPayload = await fetchGzipJsonStream('./sutock_db.json.gz', (rec, tot) => {
-            const ratio = tot > 0 ? rec / tot : 0.6;
-            const elapsed = Math.max(0.2, (performance.now() - startTs) / 1000);
-            const rem = tot > 0 ? Math.max(1, Math.round(elapsed / Math.max(0.1, ratio) - elapsed)) : 1;
-            setSyncStep('fulldb', 'RUN', `${(rec / 1048576).toFixed(1)}MB 수신 중...`, 75 + ratio * 23, `약 ${rem}초`);
+            const ratio = tot > 0 ? rec / tot : 0.5;
+            setSyncProgress(80 + ratio * 18, null, null, `DB 수신 중 (${(rec / 1048576).toFixed(1)}MB)...`);
           });
           const cnt = applyDbPayload(fullPayload, true);
-          await idbSet('full_db_snapshot', fullPayload);
-          setSyncStep('fulldb', 'DONE', `${cnt}종목 (${fullPayload.updated_at || dbUpdatedAt})`, 100, '완료');
+          await idbSet('sutock_full_db', fullPayload);
+          setStepState('fulldb', 'DONE', `${cnt}종목 (${fullPayload.updated_at || dbUpdatedAt})`);
           appendSyncLog(`전체 5년·20분기 DB 동기화 완료 (${cnt}종목)`, 'OK');
         } catch (e) {
           if (cached && cached.stocks) {
-            setSyncStep('fulldb', 'DONE', `로컬 캐시 유지 (${analyzedStocks.length}종목)`, 100, '완료');
+            setStepState('fulldb', 'DONE', `캐시 유지 (${analyzedStocks.length}종목)`);
           } else {
-            setSyncStep('fulldb', 'ERR', '내장 샘플 모드', 100, '완료', `클라우드 DB 미연결 (${e.message})`);
+            setStepState('fulldb', 'ERR', '샘플 모드');
+            syncTracker.errors.push(`전체 DB 수신 지연: ${e.message}`);
             appendSyncLog(`전체 DB 수신 실패: ${e.message}`, 'ERR');
           }
         }
       }
 
       syncTracker.active = false;
+      renderAllViews();
+      renderSyncHud();
       const hasErr = syncTracker.errors.length > 0;
       document.getElementById('sync-modal-icon').textContent = hasErr ? '⚠️' : '✅';
-      document.getElementById('sync-modal-title').textContent = hasErr ? '데이터 수신 완료 (일부 항목 지연)' : '모든 시장 데이터 수신 완료!';
-      document.getElementById('sync-modal-subtitle').textContent = `${analyzedStocks.length}종목 · 환율 1$=${currentUsdKrwRate.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원 동기화됨`;
-      renderSyncHud();
-      renderAllViews();
+      setSyncProgress(
+        100,
+        hasErr ? '데이터 수신 완료 (일부 항목 지연)' : '모든 시장 데이터 수신 완료!',
+        hasErr ? '아래 진단 내역 또는 [실패 항목만 재수신]을 확인해 주세요.' : `${analyzedStocks.length}종목 · 환율 1$=${currentUsdKrwRate.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원 동기화됨`,
+        '수신 완료'
+      );
     }
 
     async function retryFailedSyncItems() {
-      const failedSteps = syncTracker.steps.filter(s => s.status === 'ERR').map(s => s.id);
       const failedMacroIds = macroIndices.filter(m => m.status === 'ERR' || m.status === 'PENDING').map(m => m.id);
-      appendSyncLog(`선택적 재수신 시작 (실패단계: ${failedSteps.join(',') || '없음'}, 미수신 지수: ${failedMacroIds.join(',') || '없음'})`, 'INFO');
-
+      const failedSteps = syncTracker.steps.filter(s => s.status === 'ERR').map(s => s.id);
+      if (!failedMacroIds.length && !failedSteps.length) {
+        showToast('실패한 항목이 없습니다.');
+        return;
+      }
       syncTracker.active = true;
       syncTracker.errors = [];
       renderSyncHud();
+      appendSyncLog(`선택적 재수신 시작 (실패단계: ${failedSteps.join(',') || '없음'}, 지수: ${failedMacroIds.join(',') || '없음'})`, 'INFO');
 
-      if (failedSteps.includes('macro') || failedMacroIds.length) {
-        setSyncStep('macro', 'RUN', '지연 지수 재수신 중...', 50, '약 1초');
-        await fetchLiveMacroBanner(false);
+      if (failedMacroIds.length || failedSteps.includes('macro')) {
+        setStepState('macro', 'RUN', '재조회 중...');
+        await syncLiveMacroIndices(failedMacroIds.length ? failedMacroIds : null);
       }
       if (failedSteps.includes('news')) {
-        setSyncStep('news', 'RUN', '뉴스 피드 재수신 중...', 80, '약 1초');
+        setStepState('news', 'RUN', '재조회 중...');
         await fetchLiveMacroReleases();
       }
       if (failedSteps.includes('fulldb')) {
-        await runDataPipeline(true);
-        return;
+        setStepState('fulldb', 'RUN', '재조회 중...');
+        try {
+          const fullPayload = await fetchGzipJsonStream('./sutock_db.json.gz', null);
+          const cnt = applyDbPayload(fullPayload, true);
+          await idbSet('sutock_full_db', fullPayload);
+          setStepState('fulldb', 'DONE', `${cnt}종목 (${fullPayload.updated_at || dbUpdatedAt})`);
+        } catch (e) {
+          setStepState('fulldb', 'ERR', '수신 지연');
+          syncTracker.errors.push(`전체 DB 재수신 지연: ${e.message}`);
+        }
       }
 
       syncTracker.active = false;
+      renderAllViews();
+      renderSyncHud();
       const hasErr = syncTracker.errors.length > 0;
       document.getElementById('sync-modal-icon').textContent = hasErr ? '⚠️' : '✅';
-      document.getElementById('sync-modal-title').textContent = hasErr ? '선택 재수신 완료 (일부 지연)' : '모든 시장 데이터 수신 완료!';
-      setSyncStep('fulldb', 'DONE', `최신 상태 (${analyzedStocks.length}종목)`, 100, '완료');
-      renderSyncHud();
+      setSyncProgress(100, hasErr ? '일부 항목 재수신 지연' : '실패 항목 재수신 완료!', null, '수신 완료');
     }
 
-    // ==================== 5. MACRO BANNER & RELEASES ====================
+    // ==================== 6. MACRO BAR, NEWS, ALERTS, HOME, WATCHLIST, REPORTS ====================
     function renderMacroBanner() {
       const el = document.getElementById('macro-banner-inner');
       if (!el) return;
-      el.innerHTML = macroIndices.map(m => {
-        const isPending = m.status === 'PENDING';
-        const isErr = m.status === 'ERR';
-        const valClass = isErr ? 'text-rose-400' : (isPending ? 'text-blue-300' : 'text-white');
-        const spinHtml = isPending
-          ? `<svg class="w-3 h-3 animate-spin text-blue-400 inline-block" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle><path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path></svg>`
-          : '';
+      el.innerHTML = macroIndices.map((m, idx) => {
+        const chgCol = m.up ? 'text-rose-400' : 'text-sky-400';
+        const valCol = m.status === 'ERR' ? 'text-rose-300' : 'text-white';
+        const sep = idx < macroIndices.length - 1 ? `<span class="text-slate-800">|</span>` : '';
         return `
-          <div class="flex items-center gap-1.5 shrink-0">
+          <div class="inline-flex items-center gap-1.5">
             <span class="text-slate-400 font-bold">${m.label}</span>
-            ${spinHtml}
-            <span class="${valClass} font-extrabold">${m.value}</span>
-            <span class="font-extrabold ${m.change === '-' || m.change === '실시간' || m.change === 'DB종가' ? 'text-slate-400' : (m.up ? 'text-rose-400' : 'text-sky-400')}">${m.change}</span>
+            <strong class="${valCol} font-extrabold">${m.value}</strong>
+            <span class="${chgCol} font-bold">${m.change}</span>
           </div>
+          ${sep}
         `;
-      }).join('<span class="text-slate-800">|</span>');
-    }
-
-    async function fetchLiveMacroBanner(forceAll = false) {
-      macroIndices.forEach(m => {
-        if (forceAll || m.status === 'ERR') {
-          if (m.value === '수신실패') m.value = '수신중';
-          m.status = 'PENDING';
-        }
-      });
-      renderMacroBanner();
-
-      // 1. USD/KRW via direct CORS APIs
-      const fxItem = macroIndices.find(m => m.id === 'USDKRW');
-      if (fxItem && fxItem.status !== 'LIVE') {
-        try {
-          const prevDate = new Date(Date.now() - 4 * 86400000).toISOString().slice(0, 10);
-          const [erRes, fkRes] = await Promise.allSettled([
-            fetch('https://open.er-api.com/v6/latest/USD', { cache: 'no-store' }).then(r => r.ok ? r.json() : null),
-            fetch(`https://api.frankfurter.dev/v1/${prevDate}..?base=USD&symbols=KRW`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null)
-          ]);
-          const erJson = erRes.status === 'fulfilled' ? erRes.value : null;
-          const fkJson = fkRes.status === 'fulfilled' ? fkRes.value : null;
-          let krw = Number(erJson?.rates?.KRW || 0);
-          let prevKrw = 0;
-
-          if (fkJson && fkJson.rates) {
-            const dates = Object.keys(fkJson.rates).sort();
-            if (dates.length >= 2) {
-              prevKrw = Number(fkJson.rates[dates[dates.length - 2]]?.KRW || 0);
-              if (krw <= 0) krw = Number(fkJson.rates[dates[dates.length - 1]]?.KRW || 0);
-            }
-          }
-
-          if (krw > 900 && krw < 2500) {
-            fxItem.value = fxItem.fmt(krw);
-            fxItem.status = 'LIVE';
-            if (prevKrw > 900 && prevKrw < 2500) {
-              const dp = ((krw - prevKrw) / prevKrw) * 100;
-              fxItem.change = `${dp >= 0 ? '+' : ''}${dp.toFixed(2)}%`;
-              fxItem.up = dp >= 0;
-            } else if (fxItem.change === '-') {
-              fxItem.change = '실시간';
-            }
-            currentUsdKrwRate = krw;
-            appendSyncLog(`원/달러 실시간 환율 동기화 완료 (${krw.toFixed(2)}원)`, 'OK');
-            renderMacroBanner();
-            renderHomeStocks();
-          }
-        } catch (e) {}
-      }
-
-      // 2. KOSPI & KOSDAQ via Naver Mobile Realtime Index API
-      const krTargets = [
-        { id: 'KOSPI', naverCode: 'KOSPI', stooq: '^kospi', yahoo: '^KS11' },
-        { id: 'KOSDAQ', naverCode: 'KOSDAQ', stooq: '^kosdaq', yahoo: '^KQ11' }
-      ];
-      await Promise.allSettled(krTargets.map(async item => {
-        const m = macroIndices.find(x => x.id === item.id);
-        if (!m || m.status === 'LIVE') return;
-        const hadDb = m.status === 'DB';
-        try {
-          const nUrl = `https://m.stock.naver.com/api/index/${item.naverCode}/basic`;
-          const raw = await fetchTextParallelRace(nUrl, 5500);
-          const j = JSON.parse(raw);
-          const price = Number(String(j.closePrice || '').replace(/,/g, ''));
-          const ratio = Number(String(j.fluctuationsRatio || '').replace(/,/g, ''));
-          if (isFinite(price) && price > 0) {
-            m.value = m.fmt(price);
-            m.status = 'LIVE';
-            if (isFinite(ratio)) {
-              m.change = `${ratio >= 0 ? '+' : ''}${ratio.toFixed(2)}%`;
-              m.up = ratio >= 0;
-            }
-            appendSyncLog(`${item.id} 실시간 수신 완료 (${price})`, 'OK');
-            return;
-          }
-          throw new Error('naver index empty');
-        } catch (e) {
-          if (hadDb) {
-            appendSyncLog(`${item.id} 실시간 프록시 지연 → DB 종가(${m.value}) 유지`, 'INFO');
-          }
-        }
-      }));
-
-      // 3. Global Indices & Commodities
-      const globalTargets = [
-        { id: 'SPX', stooq: '^spx', yahoo: '^GSPC', naver: '.INX', mktPath: '' },
-        { id: 'NDX', stooq: '^ndq', yahoo: '^IXIC', naver: '.IXIC', mktPath: '' },
-        { id: 'VIX', stooq: 'vi.f', yahoo: '^VIX', naver: '.VIX', mktPath: '' },
-        { id: 'US10Y', stooq: '10usy.b', yahoo: '^TNX', naver: '', mktPath: 'bond/IRR_US10YT' },
-        { id: 'WTI', stooq: 'cl.f', yahoo: 'CL=F', naver: '', mktPath: 'energy/OIL_CL' }
-      ];
-      await Promise.allSettled(globalTargets.map(async item => {
-        const m = macroIndices.find(x => x.id === item.id);
-        if (!m || m.status === 'LIVE') return;
-        const hadDb = m.status === 'DB';
-        if (item.mktPath) {
-          try {
-            const mUrl = `https://m.stock.naver.com/front-api/marketIndex/productDetail?category=${item.mktPath.split('/')[0]}&reutersCode=${item.mktPath.split('/')[1]}`;
-            const rawM = await fetchTextParallelRace(mUrl, 5500);
-            const jm = JSON.parse(rawM);
-            const resObj = jm?.result || jm;
-            const price = Number(String(resObj?.closePrice || resObj?.price || '').replace(/,/g, ''));
-            const ratio = Number(String(resObj?.fluctuationsRatio || resObj?.changeRatio || '').replace(/,/g, ''));
-            if (isFinite(price) && price > 0) {
-              m.value = m.fmt(price);
-              m.status = 'LIVE';
-              if (isFinite(ratio)) {
-                m.change = `${ratio >= 0 ? '+' : ''}${ratio.toFixed(2)}%`;
-                m.up = ratio >= 0;
-              }
-              appendSyncLog(`${item.id} 네이버 시장지표 수신 완료 (${price})`, 'OK');
-              return;
-            }
-          } catch (e) {}
-        }
-        try {
-          const res = await fetchSingleStooqOrYahoo(item.stooq, item.yahoo, item.naver);
-          m.value = m.fmt(res.price);
-          m.status = 'LIVE';
-          if (res.changePct !== null) {
-            m.change = `${res.changePct >= 0 ? '+' : ''}${res.changePct.toFixed(2)}%`;
-            m.up = res.changePct >= 0;
-          }
-          appendSyncLog(`${item.id} 글로벌 지수 수신 완료 (${res.price})`, 'OK');
-        } catch (e) {
-          if (hadDb) {
-            appendSyncLog(`${item.id} 실시간 프록시 지연 → DB 종가(${m.value}) 유지`, 'INFO');
-          }
-        }
-      }));
-
-      let okCount = 0;
-      let errLabels = [];
-      macroIndices.forEach(m => {
-        if (m.status === 'LIVE' || m.status === 'DB') {
-          okCount++;
-        } else {
-          m.value = '수신실패';
-          m.status = 'ERR';
-          errLabels.push(m.label);
-        }
-      });
-      renderMacroBanner();
-
-      if (errLabels.length > 0) {
-        setSyncStep('macro', 'ERR', `${okCount}/8개 완료 (${errLabels.length}개 지연)`, 60, '약 1초', `일부 글로벌 지수 조회 지연: ${errLabels.join(', ')}`);
-      } else {
-        const fxTxt = currentUsdKrwRate > 500 ? ` (1$=${currentUsdKrwRate.toLocaleString()}원)` : '';
-        setSyncStep('macro', 'DONE', `8/8개 동기화 완료${fxTxt}`, 60, '약 1초');
-      }
+      }).join('');
     }
 
     function renderMacroReleases() {
@@ -1443,136 +1467,149 @@
         <a href="${escapeHtml(r.link || '#')}" target="_blank" rel="noopener noreferrer" class="p-2.5 rounded-xl bg-slate-950 border border-slate-800/90 hover:border-blue-500/40 flex items-center justify-between gap-2.5 transition">
           <div class="min-w-0">
             <div class="text-xs font-extrabold text-slate-100 truncate">${escapeHtml(r.title)}</div>
-            <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(r.date || '')} · ${escapeHtml(r.forecast || '거시경제 헤드라인')}</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(r.date || '')}</div>
           </div>
-          <span class="px-2 py-1 rounded-lg bg-blue-500/15 text-blue-300 text-[10px] font-extrabold shrink-0">${escapeHtml(r.actual || '공식 발표')}</span>
+          <span class="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 text-[10px] font-extrabold whitespace-nowrap shrink-0">${escapeHtml(r.actual || '주요지표')}</span>
         </a>
       `).join('');
     }
 
-    async function fetchLiveMacroReleases() {
-      const statusEl = document.getElementById('macro-news-status');
-      const spinSvg = `<svg class="w-3 h-3 animate-spin inline-block text-blue-400" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle><path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path></svg>`;
-      if (statusEl) statusEl.innerHTML = `${spinSvg} 실시간 속보 수신중`;
-
-      const rssUrl = 'https://news.google.com/rss/search?q=FOMC+OR+%EA%B8%B0%EC%A4%80%EA%B8%88%EB%A6%AC+OR+CPI+OR+%ED%99%98%EC%9C%A8&hl=ko&gl=KR&ceid=KR:ko';
-      const enc = encodeURIComponent(rssUrl);
-      try {
-        const items = await Promise.any([
-          (async () => {
-            const res = await fetch(`https://api.rss2json.com/v1/api.json?rss_url=${enc}`, { cache: 'no-store' });
-            const j = await res.json();
-            if (j.status !== 'ok' || !j.items?.length) throw new Error('rss2json empty');
-            return j.items.slice(0, 4).map(it => ({
-              title: (it.title || '').trim(),
-              actual: '실시간 속보',
-              forecast: it.author || '글로벌 뉴스',
-              date: String(it.pubDate || '').slice(0, 10),
-              ts: Date.parse(it.pubDate || '') || 0,
-              link: it.link || '#'
-            }));
-          })(),
-          (async () => {
-            const xmlTxt = await fetchTextParallelRace(rssUrl, 6000);
-            const doc = new DOMParser().parseFromString(xmlTxt, 'text/xml');
-            const parsed = Array.from(doc.querySelectorAll('item')).slice(0, 4).map(it => {
-              const pub = it.querySelector('pubDate')?.textContent || '';
-              const dt = pub ? new Date(pub) : new Date();
-              return {
-                title: (it.querySelector('title')?.textContent || '').trim(),
-                actual: '실시간 속보',
-                forecast: '실시간 공식 피드',
-                date: !isNaN(dt.getTime()) ? dt.toISOString().slice(0, 10) : '',
-                ts: dt.getTime() || 0,
-                link: (it.querySelector('link')?.textContent || '#').trim()
-              };
-            }).filter(x => x.title);
-            if (!parsed.length) throw new Error('xml empty');
-            return parsed;
-          })()
-        ]);
-        items.sort((a, b) => (b.ts || 0) - (a.ts || 0));
-        macroReleases = [macroReleases[0], ...items.slice(0, 3)];
-        renderMacroReleases();
-        if (statusEl) statusEl.innerHTML = `<span class="text-emerald-400">● 실시간 수신완료</span>`;
-        setSyncStep('news', 'DONE', `실시간 완료 (${items.length}건)`, 72, '약 1초');
-        appendSyncLog(`매크로 뉴스 피드 수신 완료 (${items.length}건)`, 'OK');
-      } catch (e) {
-        renderMacroReleases();
-        if (statusEl) statusEl.innerHTML = `<span class="text-slate-400">DB 스냅샷 표시중</span>`;
-        setSyncStep('news', 'DONE', 'DB 스냅샷 헤드라인 사용', 72, '약 1초');
+    function renderAlerts() {
+      const homeBox = document.getElementById('home-alerts-list');
+      const modalBox = document.getElementById('modal-alerts-list');
+      if (!savedAlerts.length) {
+        const emptyHtml = `<div class="p-3 rounded-xl bg-slate-950 border border-slate-800/80 text-xs text-slate-400">활성화된 타점 알람이 없습니다. 상단 [+ 알람 관리] 또는 리포트 탭에서 목표가·손절가를 등록하세요.</div>`;
+        if (homeBox) homeBox.innerHTML = emptyHtml;
+        if (modalBox) modalBox.innerHTML = '';
+        return;
       }
+
+      const rowsHtml = savedAlerts.map((al, idx) => {
+        const s = analyzedStocks.find(x => x.ticker === al.ticker);
+        const cur = s ? s.price : 0;
+        const name = s ? s.name : al.ticker;
+        const gapPct = (cur > 0 && al.target > 0) ? (((al.target - cur) / cur) * 100).toFixed(1) : '-';
+        return `
+          <div onclick="if(analyzedStocks.some(x=>x.ticker==='${escapeHtml(al.ticker)}')) openStockDetail('${escapeHtml(al.ticker)}')" class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-amber-500/40 flex items-center justify-between gap-2 cursor-pointer">
+            <div class="min-w-0">
+              <div class="text-xs font-extrabold text-white truncate">${escapeHtml(name)} <span class="text-slate-400">${escapeHtml(al.ticker)}</span></div>
+              <div class="text-[11px] text-slate-400 mt-0.5">현재 ${formatPrice(al.ticker, cur)} · 목표 <span class="text-emerald-300 font-bold">${formatPrice(al.ticker, al.target)}</span> (${gapPct}%) · 손절 <span class="text-rose-300 font-bold">${formatPrice(al.ticker, al.stop)}</span></div>
+            </div>
+            <button type="button" onclick="event.stopPropagation(); deletePriceAlert(${idx})" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-[10px] font-extrabold text-slate-300 shrink-0">삭제</button>
+          </div>
+        `;
+      }).join('');
+
+      if (homeBox) homeBox.innerHTML = rowsHtml;
+      if (modalBox) modalBox.innerHTML = rowsHtml;
     }
 
-    // ==================== 6. HOME, WATCHLIST, ALERTS, REPORTS ====================
-    function getUnifiedTvKrw(s) {
-      return s.market === 'KR' ? s.tradingValue : s.tradingValue * currentUsdKrwRate;
+    function addPriceAlert() {
+      const raw = (document.getElementById('al-ticker-input')?.value || '').trim();
+      const target = Number(document.getElementById('al-target-input')?.value) || 0;
+      const stop = Number(document.getElementById('al-stop-input')?.value) || 0;
+      if (!raw || (!target && !stop)) {
+        showToast('종목 티커와 목표가 또는 손절가를 입력하세요.');
+        return;
+      }
+      const hit = analyzedStocks.find(s => s.ticker.toLowerCase() === raw.toLowerCase() || s.name.toLowerCase() === raw.toLowerCase());
+      const ticker = hit ? hit.ticker : raw.toUpperCase();
+      savedAlerts.unshift({ ticker, target, stop, createdAt: new Date().toISOString().slice(0, 10) });
+      localStorage.setItem('sutock_alerts', JSON.stringify(savedAlerts));
+      document.getElementById('al-ticker-input').value = '';
+      document.getElementById('al-target-input').value = '';
+      document.getElementById('al-stop-input').value = '';
+      renderAlerts();
+      if (currentTab === 'DETAIL' && currentTicker === ticker) renderStockDetail();
+      showToast(`${ticker} 타점 알람이 등록되었습니다.`);
     }
+
+    function deletePriceAlert(idx) {
+      savedAlerts.splice(idx, 1);
+      localStorage.setItem('sutock_alerts', JSON.stringify(savedAlerts));
+      renderAlerts();
+      if (currentTab === 'DETAIL' && currentTicker) renderStockDetail();
+    }
+
+    function getUnifiedTvKrw(s) {
+      return s.market === 'KR' ? s.tradingValue : (s.tradingValue * currentUsdKrwRate);
+    }
+
     function getUnifiedMcapKrw(s) {
-      return s.market === 'KR' ? s.marcap : s.marcap * currentUsdKrwRate;
+      return s.market === 'KR' ? s.marcap : (s.marcap * currentUsdKrwRate);
     }
 
     function sortStockArray(arr, sortBy) {
-      return [...arr].sort((a, b) => {
+      const copy = [...arr];
+      copy.sort((a, b) => {
         if (sortBy === 'TRADING_VALUE') return getUnifiedTvKrw(b) - getUnifiedTvKrw(a);
         if (sortBy === 'MARCAP') return getUnifiedMcapKrw(b) - getUnifiedMcapKrw(a);
+        if (sortBy === 'VOL_SPIKE_DESC') return (b._volMatch?.mult ?? -1) - (a._volMatch?.mult ?? -1);
         if (sortBy === 'DAY_DESC') return b.dayPct - a.dayPct;
         if (sortBy === 'DAY_ASC') return a.dayPct - b.dayPct;
         if (sortBy === 'RET3Y_DESC') return (b.ret3y ?? -9999) - (a.ret3y ?? -9999);
         if (sortBy === 'DD52_ASC') return (a.drawdown52 ?? 0) - (b.drawdown52 ?? 0);
         if (sortBy === 'RSI_ASC') return (a.rsiD ?? 50) - (b.rsiD ?? 50);
-        if (sortBy === 'FPER_ASC') return (a.forwardPe > 0 ? a.forwardPe : 99999) - (b.forwardPe > 0 ? b.forwardPe : 99999);
-        if (sortBy === 'PER_ASC') return (a.per > 0 ? a.per : 99999) - (b.per > 0 ? b.per : 99999);
+        if (sortBy === 'FPER_ASC') return (a.forwardPe > 0 ? a.forwardPe : 9999) - (b.forwardPe > 0 ? b.forwardPe : 9999);
+        if (sortBy === 'PER_ASC') return (a.per > 0 ? a.per : 9999) - (b.per > 0 ? b.per : 9999);
         if (sortBy === 'ROE_DESC') return (b.roe ?? -9999) - (a.roe ?? -9999);
         if (sortBy === 'OPM_DESC') return (b.opMargin ?? -9999) - (a.opMargin ?? -9999);
         if (sortBy === 'DIV_DESC') return (b.divYield ?? 0) - (a.divYield ?? 0);
         return 0;
       });
+      return copy;
     }
 
     function buildStockCardHtml(s, showSignals = false) {
-      const isStar = watchlistSet.has(s.ticker);
+      const starred = watchlistSet.has(s.ticker);
       const up = s.dayPct >= 0;
       const tvText = s.market === 'KR'
         ? formatCompactMoney(s.ticker, s.tradingValue)
-        : `${formatCompactMoney(s.ticker, s.tradingValue)} (약 ${formatCompactMoney('KR.KS', s.tradingValue * currentUsdKrwRate)})`;
+        : `${formatCompactMoney(s.ticker, s.tradingValue)} (약 ${formatCompactMoney('005930.KS', s.tradingValue * currentUsdKrwRate)})`;
       const mcapText = formatCompactMoney(s.ticker, s.marcap);
-      const perTxt = s.per > 0 ? `${s.per.toFixed(1)}x` : 'N/A';
-      const fperTxt = s.forwardPe > 0 ? `${s.forwardPe.toFixed(1)}x` : 'N/A';
-      const roeTxt = s.roe !== 0 ? `${s.roe.toFixed(1)}%` : 'N/A';
-
-      const signalsHtml = (showSignals && Array.isArray(s.signals) && s.signals.length)
-        ? `<div class="flex-1 flex items-center justify-center flex-wrap gap-1 px-1">${s.signals.map(sig => {
-            const cls = sig === '골든 크로스'
-              ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-              : (sig === '10월봉 반전'
-                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                : 'bg-blue-500/15 border-blue-500/40 text-blue-300');
-            return `<span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap ${cls}">${escapeHtml(sig)}</span>`;
-          }).join('')}</div>`
+      const perText = s.per > 0 ? `${s.per.toFixed(1)}x` : 'N/A';
+      const fperText = s.forwardPe > 0 ? `${s.forwardPe.toFixed(1)}x` : 'N/A';
+      const roeText = s.roe !== 0 ? `${s.roe.toFixed(1)}%` : 'N/A';
+      const badgeItems = [];
+      if (showSignals && Array.isArray(s.signals)) {
+        s.signals.forEach(sig => {
+          badgeItems.push(`<span class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[10px] font-extrabold whitespace-nowrap">${escapeHtml(sig)}</span>`);
+        });
+      }
+      if (showSignals && s._volMatch) {
+        const vm = s._volMatch;
+        const isBuyDom = vm.buyPct >= 50;
+        const vCls = isBuyDom
+          ? 'bg-rose-500/15 border-rose-400/40 text-rose-200'
+          : 'bg-sky-500/15 border-sky-400/40 text-sky-200';
+        const sideTxt = isBuyDom ? `매수 ${vm.buyPct}%` : `매도 ${vm.sellPct}%`;
+        badgeItems.push(`<span class="px-2 py-0.5 rounded-full ${vCls} border text-[10px] font-extrabold whitespace-nowrap">🔥 거래량 ${vm.mult.toFixed(1)}배 · ${sideTxt} (${escapeHtml(vm.date)})</span>`);
+      }
+      const sigBadges = badgeItems.length
+        ? `<div class="flex items-center justify-center gap-1 flex-wrap my-auto">${badgeItems.join('')}</div>`
         : '';
 
       return `
-        <div onclick="openStockDetail('${escapeHtml(s.ticker)}')" class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 hover:border-blue-500/60 hover:bg-slate-900 transition cursor-pointer flex items-center justify-between gap-3">
+        <div onclick="openStockDetail('${escapeHtml(s.ticker)}')" class="p-3.5 rounded-2xl bg-slate-900/95 border border-slate-800 hover:border-blue-500/50 transition cursor-pointer flex items-center justify-between gap-2.5">
           <div class="min-w-0">
             <div class="flex items-center gap-1.5">
-              <button type="button" onclick="event.stopPropagation(); toggleWatchlist('${escapeHtml(s.ticker)}')" class="text-base ${isStar ? 'text-amber-400' : 'text-slate-600 hover:text-slate-400'}">${isStar ? '★' : '☆'}</button>
+              <button type="button" onclick="event.stopPropagation(); toggleWatchlist('${escapeHtml(s.ticker)}')" class="text-base leading-none ${starred ? 'text-amber-400' : 'text-slate-600 hover:text-amber-300'}">${starred ? '★' : '☆'}</button>
               <span class="font-black text-sm text-white truncate">${escapeHtml(s.name)}</span>
-              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-bold text-slate-400 shrink-0">${escapeHtml(s.ticker)}</span>
+              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[10px] font-bold shrink-0">${escapeHtml(s.ticker)}</span>
             </div>
             <div class="flex items-baseline gap-2 mt-1">
               <span class="text-base font-black text-white">${formatPrice(s.ticker, s.price)}</span>
               <span class="text-xs font-extrabold ${up ? 'text-rose-400' : 'text-sky-400'}">${up ? '+' : ''}${s.dayPct.toFixed(2)}%</span>
             </div>
-            <div class="text-[11px] text-slate-400 mt-1">
-              RSI ${Math.round(s.rsiD)} · 3년 ${s.ret3y >= 0 ? '+' : ''}${Math.round(s.ret3y)}%${s.divYield > 0 ? ` · 배당 ${s.divYield.toFixed(2)}%` : ''}
-            </div>
+            <div class="text-[11px] text-slate-400 mt-0.5">RSI ${Math.round(s.rsiD)} · 3년 ${s.ret3y >= 0 ? '+' : ''}${Math.round(s.ret3y)}% · 배당 ${(s.divYield || 0).toFixed(2)}%</div>
           </div>
-          ${signalsHtml}
-          <div class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800/80 text-right text-[11px] space-y-0.5 shrink-0">
-            <div class="text-slate-400">거래대금 <strong class="text-slate-200">${tvText}</strong></div>
-            <div class="text-slate-400">PER / F.PER <strong class="text-sky-400">${perTxt} / ${fperTxt}</strong></div>
-            <div class="text-slate-400">ROE / 시총 <strong class="text-emerald-400">${roeTxt}</strong> · <strong class="text-slate-200">${mcapText}</strong></div>
+
+          ${sigBadges}
+
+          <div class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800/90 text-right text-[11px] space-y-0.5 shrink-0">
+            <div class="text-slate-300">거래대금 <strong class="text-white">${tvText}</strong></div>
+            <div class="text-slate-300">PER / F.PER <span class="text-blue-400 font-extrabold">${perText} / ${fperText}</span></div>
+            <div class="text-slate-300">ROE / 시총 <span class="text-emerald-400 font-extrabold">${roeText}</span> · <strong class="text-white">${mcapText}</strong></div>
           </div>
         </div>
       `;
@@ -1581,9 +1618,9 @@
     function setHomeMarketFilter(mkt) {
       homeMarketFilter = mkt;
       homeVisibleLimit = 60;
-      document.querySelectorAll('.mkt-pill').forEach(b => {
-        const act = b.dataset.mkt === mkt;
-        b.className = act
+      document.querySelectorAll('.mkt-pill').forEach(btn => {
+        const act = btn.dataset.mkt === mkt;
+        btn.className = act
           ? 'mkt-pill px-3 py-1.5 rounded-full bg-blue-600 text-white text-xs font-extrabold'
           : 'mkt-pill px-3 py-1.5 rounded-full bg-slate-950 border border-slate-800 text-slate-300 text-xs font-extrabold';
       });
@@ -1592,7 +1629,10 @@
 
     function renderHomeStocks() {
       const grid = document.getElementById('home-stock-grid');
+      const sumEl = document.getElementById('home-list-summary');
+      const moreBtn = document.getElementById('home-load-more');
       if (!grid) return;
+
       const q = (document.getElementById('home-search-input')?.value || '').trim().toLowerCase();
       const sortBy = document.getElementById('home-sort-select')?.value || 'TRADING_VALUE';
 
@@ -1605,10 +1645,7 @@
 
       const slice = list.slice(0, homeVisibleLimit);
       grid.innerHTML = slice.map(s => buildStockCardHtml(s, false)).join('');
-      const sumEl = document.getElementById('home-list-summary');
-      if (sumEl) sumEl.textContent = `표시 ${slice.length} / 전체 ${list.length}종목 (원화 환율 1$ = ${currentUsdKrwRate.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원 기준)`;
-
-      const moreBtn = document.getElementById('home-load-more');
+      if (sumEl) sumEl.textContent = `표시 ${slice.length} / 전체 ${list.length}종목 (1$ = ${currentUsdKrwRate.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원 환산 기준)`;
       if (moreBtn) moreBtn.classList.toggle('hidden', slice.length >= list.length);
     }
 
@@ -1617,109 +1654,79 @@
       renderHomeStocks();
     }
 
-    function toggleWatchlist(tk) {
-      if (watchlistSet.has(tk)) watchlistSet.delete(tk);
-      else watchlistSet.add(tk);
-      localStorage.setItem('sutock_watchlist', JSON.stringify(Array.from(watchlistSet)));
-      updateWatchlistBadge();
-      renderAllViews();
-      if (currentTab === 'DETAIL' && currentTicker === tk) renderStockDetail();
-    }
-
     function updateWatchlistBadge() {
       const el = document.getElementById('nav-watch-cnt');
       if (el) el.textContent = watchlistSet.size;
     }
 
+    function toggleWatchlist(tk) {
+      if (watchlistSet.has(tk)) watchlistSet.delete(tk);
+      else watchlistSet.add(tk);
+      localStorage.setItem('sutock_watchlist', JSON.stringify(Array.from(watchlistSet)));
+      updateWatchlistBadge();
+      if (currentTab === 'DETAIL' && currentTicker === tk) renderStockDetail();
+      else renderAllViews();
+    }
+
     function renderWatchlist() {
       const grid = document.getElementById('watchlist-stock-grid');
       if (!grid) return;
-      const items = analyzedStocks.filter(s => watchlistSet.has(s.ticker));
-      grid.innerHTML = items.length
-        ? items.map(s => buildStockCardHtml(s, false)).join('')
-        : `<div class="col-span-full p-5 rounded-2xl bg-slate-900 border border-slate-800 text-xs text-slate-400">관심종목이 비어 있습니다. 종목 카드의 별(☆)을 눌러 추가하세요.</div>`;
-    }
-
-    function renderAlerts() {
-      const homeBox = document.getElementById('home-alerts-list');
-      const modalBox = document.getElementById('modal-alerts-list');
-      if (!savedAlerts.length) {
-        if (homeBox) homeBox.innerHTML = `<div class="text-xs text-slate-500 py-5 px-2">활성화된 타점 알람이 없습니다. 리포트 연동 또는 🔔 알람에서 목표가·손절가를 등록하세요.</div>`;
-        if (modalBox) modalBox.innerHTML = '';
-        return;
-      }
-      const html = savedAlerts.map((al, idx) => {
-        const s = analyzedStocks.find(x => x.ticker === al.ticker);
-        const cur = s ? s.price : 0;
-        const upPct = cur > 0 && al.target > 0 ? (((al.target - cur) / cur) * 100).toFixed(1) : '-';
-        return `
-          <div onclick="openStockDetail('${escapeHtml(al.ticker)}')" class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-amber-500/40 flex items-center justify-between gap-2 cursor-pointer">
-            <div class="min-w-0">
-              <div class="text-xs font-extrabold text-white truncate">${escapeHtml(s ? s.name : al.ticker)} (${escapeHtml(al.ticker)})</div>
-              <div class="text-[10px] text-slate-400 mt-0.5">현재 ${formatPrice(al.ticker, cur)} · 목표 ${formatPrice(al.ticker, al.target)} (${upPct}%) · 손절 ${formatPrice(al.ticker, al.stop)}</div>
-            </div>
-            <button type="button" onclick="event.stopPropagation(); deletePriceAlert(${idx})" class="px-2 py-1 rounded bg-slate-800 text-[10px] text-rose-300 font-bold shrink-0">삭제</button>
-          </div>
-        `;
-      }).join('');
-      if (homeBox) homeBox.innerHTML = html;
-      if (modalBox) modalBox.innerHTML = html;
-    }
-
-    function addPriceAlert() {
-      const raw = (document.getElementById('al-ticker-input')?.value || '').trim().toUpperCase();
-      const target = Number(document.getElementById('al-target-input')?.value || 0);
-      const stop = Number(document.getElementById('al-stop-input')?.value || 0);
-      if (!raw || (!target && !stop)) return;
-      const hit = analyzedStocks.find(s => s.ticker.toUpperCase() === raw || s.name.toUpperCase() === raw);
-      const tk = hit ? hit.ticker : raw;
-      savedAlerts.unshift({ ticker: tk, target, stop, date: new Date().toISOString().slice(0, 10) });
-      localStorage.setItem('sutock_alerts', JSON.stringify(savedAlerts));
-      document.getElementById('al-ticker-input').value = '';
-      document.getElementById('al-target-input').value = '';
-      document.getElementById('al-stop-input').value = '';
-      renderAlerts();
-      if (currentTab === 'DETAIL' && currentTicker === tk) renderStockDetail();
-    }
-
-    function deletePriceAlert(idx) {
-      savedAlerts.splice(idx, 1);
-      localStorage.setItem('sutock_alerts', JSON.stringify(savedAlerts));
-      renderAlerts();
-      if (currentTab === 'DETAIL') renderStockDetail();
+      const list = analyzedStocks.filter(s => watchlistSet.has(s.ticker));
+      grid.innerHTML = list.length
+        ? list.map(s => buildStockCardHtml(s, true)).join('')
+        : `<div class="col-span-full p-4 rounded-2xl bg-slate-900 border border-slate-800 text-xs text-slate-400">등록된 관심종목이 없습니다. 종목 카드 좌측 상단 별(☆)을 눌러 추가해 주세요.</div>`;
     }
 
     function parseAndSaveReport() {
-      const q = (document.getElementById('rep-ticker-input')?.value || '').trim();
-      const title = (document.getElementById('rep-title-input')?.value || '').trim() || '투자 분석 리포트';
+      const rawTk = (document.getElementById('rep-ticker-input')?.value || '').trim();
+      const title = (document.getElementById('rep-title-input')?.value || '').trim() || '투자 분석 메모';
       const body = (document.getElementById('rep-body-input')?.value || '').trim();
-      if (!body) return;
+      if (!body) {
+        showToast('리포트 본문 내용을 입력해 주세요.');
+        return;
+      }
 
-      const hit = analyzedStocks.find(s => s.ticker.toLowerCase() === q.toLowerCase() || s.name.toLowerCase().includes(q.toLowerCase()));
-      const tk = hit ? hit.ticker : q.toUpperCase();
+      const hit = analyzedStocks.find(s => s.ticker.toLowerCase() === rawTk.toLowerCase() || s.name.toLowerCase().includes(rawTk.toLowerCase()));
+      const ticker = hit ? hit.ticker : rawTk.toUpperCase();
 
-      const extractNum = rx => {
-        const m = body.match(rx);
+      const parseNum = re => {
+        const m = body.match(re);
         if (!m) return 0;
-        let v = parseFloat(m[1].replace(/,/g, ''));
+        let v = Number(String(m[1]).replace(/,/g, ''));
+        if (!isFinite(v)) return 0;
         if (m[2] === '만원') v *= 10000;
-        if (m[2] === '천원') v *= 1000;
+        else if (m[2] === '천원') v *= 1000;
         return v;
       };
-      const target = extractNum(/목표(?:주가|가)?[^\d$]{0,12}\$?([\d,.]+)\s*(만원|천원|원|달러)?/i);
-      const stop = extractNum(/손절(?:가)?[^\d$]{0,12}\$?([\d,.]+)\s*(만원|천원|원|달러)?/i);
 
-      savedReports.unshift({ ticker: tk, title, body, target, stop, date: new Date().toISOString().slice(0, 10) });
+      const target = parseNum(/목표(?:주가|가)?[^\d$]{0,12}\$?([\d,.]+)\s*(만원|천원|원|달러)?/i);
+      const stop = parseNum(/손절(?:가)?[^\d$]{0,12}\$?([\d,.]+)\s*(만원|천원|원|달러)?/i);
+
+      savedReports.unshift({
+        ticker,
+        title,
+        body,
+        target,
+        stop,
+        date: new Date().toISOString().slice(0, 10)
+      });
       localStorage.setItem('sutock_reports', JSON.stringify(savedReports));
 
-      if (tk && (target > 0 || stop > 0)) {
-        savedAlerts.unshift({ ticker: tk, target, stop, date: new Date().toISOString().slice(0, 10) });
+      if (ticker && (target > 0 || stop > 0)) {
+        savedAlerts.unshift({ ticker, target, stop, createdAt: new Date().toISOString().slice(0, 10) });
         localStorage.setItem('sutock_alerts', JSON.stringify(savedAlerts));
       }
+
       document.getElementById('rep-body-input').value = '';
       renderReports();
       renderAlerts();
       showToast('리포트 분석 및 타점이 저장되었습니다.');
+    }
+
+    function deleteReport(idx) {
+      savedReports.splice(idx, 1);
+      localStorage.setItem('sutock_reports', JSON.stringify(savedReports));
+      renderReports();
     }
 
     function renderReports() {
@@ -1730,24 +1737,34 @@
         return;
       }
       box.innerHTML = savedReports.map((r, i) => `
-        <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800 space-y-1.5">
+        <div class="p-4 rounded-2xl bg-slate-900/90 border border-slate-800 space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <div class="font-extrabold text-sm text-white">${escapeHtml(r.title)} <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-blue-300">${escapeHtml(r.ticker || '일반')}</span></div>
+            <div class="font-extrabold text-sm text-white">${escapeHtml(r.title)} <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 text-[11px]">${escapeHtml(r.ticker || '일반')}</span></div>
             <div class="flex items-center gap-1.5">
-              ${r.ticker ? `<button type="button" onclick="openStockDetail('${escapeHtml(r.ticker)}')" class="px-2 py-1 rounded bg-blue-600/20 text-blue-300 text-[10px] font-bold">차트 보기</button>` : ''}
-              <button type="button" onclick="savedReports.splice(${i}, 1); localStorage.setItem('sutock_reports', JSON.stringify(savedReports)); renderReports();" class="px-2 py-1 rounded bg-slate-800 text-rose-300 text-[10px] font-bold">삭제</button>
+              ${r.ticker ? `<button type="button" onclick="openStockDetail('${escapeHtml(r.ticker)}')" class="px-2.5 py-1 rounded-lg bg-blue-600 text-[11px] font-extrabold text-white">차트 보기</button>` : ''}
+              <button type="button" onclick="deleteReport(${i})" class="px-2.5 py-1 rounded-lg bg-slate-800 text-[11px] font-extrabold text-slate-300">삭제</button>
             </div>
           </div>
-          <div class="text-[11px] text-blue-400 font-bold">추출 타점 — 목표가: ${r.target ? formatPrice(r.ticker, r.target) : '미지정'} · 손절가: ${r.stop ? formatPrice(r.ticker, r.stop) : '미지정'} (${escapeHtml(r.date || '')})</div>
+          <div class="text-[11px] text-blue-300 font-bold">추출 타점 — 목표가: ${r.target ? formatPrice(r.ticker, r.target) : '미지정'} · 손절가: ${r.stop ? formatPrice(r.ticker, r.stop) : '미지정'} (${escapeHtml(r.date || '')})</div>
           <div class="text-xs text-slate-300 whitespace-pre-line">${escapeHtml(r.body)}</div>
         </div>
       `).join('');
     }
-
-    // ==================== 7. SCREENER (UNIFIED RANGE + PER-CARD APPLY / DISABLE TOGGLE) ====================
+    // ==================== 7. SCREENER (UNIFIED RANGE + SIGNAL TOGGLES + AUTO MINUS + VOLUME SPIKE) ====================
     let scrFilterEnabled = JSON.parse(localStorage.getItem('sutock_scr_enabled') || '{}');
+    let scrSignalEnabled = JSON.parse(localStorage.getItem('sutock_scr_signals') || '{}');
+    let scrVolConfig = JSON.parse(localStorage.getItem('sutock_scr_vol_cfg') || '{"avgMonths":6,"winMonths":1,"minMult":2.5,"side":"BUY","minPct":60}');
+
+    const SCREENER_SIGNAL_DEFS = [
+      { key: '200일선 근접', label: '200일선 근접' },
+      { key: '200주선 근접', label: '200주선 근접' },
+      { key: '골든 크로스', label: '골든 크로스' },
+      { key: '10월봉 반전', label: '10월봉 반전' }
+    ];
 
     const SCREENER_RANGE_DEFS = [
+      { key: 'marcap', label: '🏢 시가총액 (조원)', min: 0, max: 5000, step: 1, defMin: 1, defMax: 5000, getVal: s => (s.marcap > 0 ? getUnifiedMcapKrw(s) / 1e12 : null) },
+      { key: 'tv', label: '💰 거래대금 (억원)', min: 0, max: 50000, step: 10, defMin: 100, defMax: 50000, getVal: s => (s.tradingValue > 0 ? getUnifiedTvKrw(s) / 1e8 : null) },
       { key: 'ma200D', label: '📈 200일선 괴리율 (%)', min: -50, max: 100, step: 1, defMin: -5, defMax: 10, getVal: s => s.dist200D },
       { key: 'ma200W', label: '📊 200주선 괴리율 (%)', min: -60, max: 150, step: 1, defMin: -10, defMax: 20, getVal: s => s.dist200W },
       { key: 'ma10M', label: '🗓️ 10월봉 괴리율 (%)', min: -50, max: 100, step: 1, defMin: -5, defMax: 15, getVal: s => s.dist10M },
@@ -1759,9 +1776,26 @@
       { key: 'debt', label: '부채비율 (%)', min: 0, max: 500, step: 5, defMin: 0, defMax: 150, getVal: s => s.debtRatio },
       { key: 'div', label: '배당률 (%)', min: 0, max: 20, step: 0.2, defMin: 2.0, defMax: 20, getVal: s => s.divYield },
       { key: 'rsi', label: '일봉 RSI', min: 0, max: 100, step: 1, defMin: 15, defMax: 40, getVal: s => s.rsiD },
-      { key: 'dd52', label: '52주 고점대비 (%)', min: -90, max: 0, step: 1, defMin: -60, defMax: -15, getVal: s => s.drawdown52 },
+      { key: 'dd52', label: '52주 고점대비 (%)', min: -90, max: 0, step: 1, defMin: -60, defMax: -15, autoMinus: true, getVal: s => s.drawdown52 },
       { key: 'ret3y', label: '3년 수익률 (%)', min: -80, max: 1000, step: 5, defMin: 20, defMax: 1000, getVal: s => s.ret3y }
     ];
+
+    function renderScreenerSignalToggles() {
+      const wrap = document.getElementById('screener-signal-toggles');
+      if (!wrap) return;
+      wrap.innerHTML = `<span class="text-[10px] font-bold text-slate-400 mr-0.5">신호 필터:</span>` + SCREENER_SIGNAL_DEFS.map(sig => {
+        const on = !!scrSignalEnabled[sig.key];
+        return `<button type="button" onclick="toggleScreenerSignal('${sig.key}')" class="px-2.5 py-1 rounded-full text-[11px] font-extrabold border transition ${on ? 'bg-amber-500/20 border-amber-400 text-amber-200 shadow-sm' : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'}">${on ? '✓ ' : ''}${sig.label}</button>`;
+      }).join('');
+    }
+
+    function toggleScreenerSignal(sigKey) {
+      scrSignalEnabled[sigKey] = !scrSignalEnabled[sigKey];
+      localStorage.setItem('sutock_scr_signals', JSON.stringify(scrSignalEnabled));
+      renderScreenerSignalToggles();
+      updateScreenerActiveBadge();
+      runScreener();
+    }
 
     function setScreenerCardState(key, enabled) {
       scrFilterEnabled[key] = !!enabled;
@@ -1788,9 +1822,100 @@
     }
 
     function updateScreenerActiveBadge() {
-      const cnt = SCREENER_RANGE_DEFS.filter(d => scrFilterEnabled[d.key]).length;
+      const rangeCnt = SCREENER_RANGE_DEFS.filter(d => scrFilterEnabled[d.key]).length;
+      const sigCnt = SCREENER_SIGNAL_DEFS.filter(s => scrSignalEnabled[s.key]).length;
+      const volCnt = scrFilterEnabled['volSpike'] ? 1 : 0;
+      const totalCnt = rangeCnt + sigCnt + volCnt;
       const badge = document.getElementById('screener-active-badge');
-      if (badge) badge.textContent = `적용 필터 ${cnt}개`;
+      if (badge) badge.textContent = `적용 필터 ${totalCnt}개`;
+    }
+
+    function getVolSpikeConfigFromInputs() {
+      const avgMonths = Math.max(1, Math.min(36, Number(document.getElementById('scr-vol-avg-m')?.value) || 6));
+      const winMonths = Math.max(0.05, Math.min(12, Number(document.getElementById('scr-vol-win-m')?.value) || 1));
+      const minMult = Math.max(1.0, Math.min(100, Number(document.getElementById('scr-vol-mult')?.value) || 2.5));
+      const side = document.getElementById('scr-vol-side')?.value || 'BUY';
+      const minPct = Math.max(0, Math.min(100, Number(document.getElementById('scr-vol-pct')?.value) ?? 60));
+      return { avgMonths, winMonths, minMult, side, minPct };
+    }
+
+    function onVolSpikeInputChange() {
+      const cfg = getVolSpikeConfigFromInputs();
+      scrVolConfig = cfg;
+      localStorage.setItem('sutock_scr_vol_cfg', JSON.stringify(cfg));
+      const pctInp = document.getElementById('scr-vol-pct');
+      if (pctInp) {
+        pctInp.disabled = cfg.side === 'ALL';
+        pctInp.classList.toggle('opacity-40', cfg.side === 'ALL');
+      }
+      setScreenerCardState('volSpike', true);
+      runScreener();
+    }
+
+    function evaluateVolumeSpike(s, cfg) {
+      const cs = Array.isArray(s.candles) ? s.candles : [];
+      if (cs.length < 10) return null;
+
+      const totalBars = cs.length;
+      const winBars = cfg.winMonths <= 0.05 ? 1 : Math.max(1, Math.round(cfg.winMonths * 21));
+      const avgBars = Math.max(5, Math.round(cfg.avgMonths * 21));
+
+      const recentStart = Math.max(0, totalBars - winBars);
+      const recentSlice = cs.slice(recentStart);
+      if (!recentSlice.length) return null;
+
+      let baseEnd = recentStart;
+      let baseStart = Math.max(0, baseEnd - avgBars);
+      let baseSlice = cs.slice(baseStart, baseEnd);
+      if (baseSlice.length < 5) {
+        baseSlice = cs.slice(0, Math.max(5, totalBars - 1));
+      }
+      if (baseSlice.length < 5) return null;
+
+      let volSum = 0;
+      let validDays = 0;
+      for (let i = 0; i < baseSlice.length; i++) {
+        const v = Number(baseSlice[i][5]) || 0;
+        if (v > 0) {
+          volSum += v;
+          validDays++;
+        }
+      }
+      if (validDays === 0 || volSum <= 0) return null;
+      const avgVol = volSum / validDays;
+
+      let bestMatch = null;
+      for (let i = 0; i < recentSlice.length; i++) {
+        const b = recentSlice[i];
+        const vol = Number(b[5]) || 0;
+        if (vol <= 0) continue;
+        const mult = vol / avgVol;
+        if (mult < cfg.minMult) continue;
+
+        const o = Number(b[1]) || 0;
+        const h = Number(b[2]) || 0;
+        const l = Number(b[3]) || 0;
+        const c = Number(b[4]) || 0;
+        const rng = h - l;
+        const buyPct = rng > 0.00001
+          ? Math.max(0, Math.min(100, ((c - l) / rng) * 100))
+          : (c >= o ? 100 : 0);
+        const sellPct = 100 - buyPct;
+
+        if (cfg.side === 'BUY' && buyPct < cfg.minPct) continue;
+        if (cfg.side === 'SELL' && sellPct < cfg.minPct) continue;
+
+        if (!bestMatch || mult > bestMatch.mult) {
+          bestMatch = {
+            mult,
+            buyPct: Math.round(buyPct),
+            sellPct: Math.round(sellPct),
+            date: String(b[0]).slice(5, 10),
+            fullDate: String(b[0]).slice(0, 10)
+          };
+        }
+      }
+      return bestMatch;
     }
 
     function updateDualRangeFill(key, boundMin, boundMax, vMin, vMax) {
@@ -1822,12 +1947,33 @@
       runScreener();
     }
 
+    function toggleInputSign(key, boundSide) {
+      const inp = document.getElementById(`scr-${key}-${boundSide}`);
+      if (!inp) return;
+      const val = Number(inp.value);
+      if (isFinite(val) && val !== 0) {
+        inp.value = -val;
+        onDualNumberInput(key);
+      }
+    }
+
     function onDualNumberInput(key) {
       const minSl = document.getElementById(`scr-${key}-min-sl`);
       const maxSl = document.getElementById(`scr-${key}-max-sl`);
       const minIn = document.getElementById(`scr-${key}-min`);
       const maxIn = document.getElementById(`scr-${key}-max`);
       if (!minSl || !maxSl || !minIn || !maxIn) return;
+
+      const def = SCREENER_RANGE_DEFS.find(x => x.key === key);
+      if (def && (def.autoMinus || def.max <= 0)) {
+        [minIn, maxIn].forEach(inp => {
+          const raw = String(inp.value ?? '').trim();
+          if (raw !== '' && raw !== '-' && isFinite(Number(raw)) && Number(raw) > 0) {
+            inp.value = -Math.abs(Number(raw));
+          }
+        });
+      }
+
       const bMin = Number(minSl.min);
       const bMax = Number(minSl.max);
       const vMin = minIn.value !== '' ? Number(minIn.value) : bMin;
@@ -1840,6 +1986,7 @@
     }
 
     function initScreenerControls() {
+      renderScreenerSignalToggles();
       const box = document.getElementById('screener-filters-grid');
       if (!box) return;
 
@@ -1848,6 +1995,7 @@
         const span = Math.max(0.0001, d.max - d.min);
         const lPct = ((d.defMin - d.min) / span) * 100;
         const wPct = Math.max(0, ((d.defMax - d.defMin) / span) * 100);
+        const canFlipSign = d.min < 0 && d.max > 0;
         return `
           <div id="scr-card-${d.key}" class="p-2.5 rounded-xl bg-slate-950 border ${on ? 'border-blue-500/60' : 'border-slate-800 opacity-65'} space-y-2 transition">
             <div class="flex items-center justify-between gap-1">
@@ -1860,20 +2008,56 @@
               <input id="scr-${d.key}-min-sl" type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${d.defMin}" oninput="onDualRangeInput('${d.key}', 'min')" class="dual-range-input absolute inset-0 w-full h-4 z-10" />
               <input id="scr-${d.key}-max-sl" type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${d.defMax}" oninput="onDualRangeInput('${d.key}', 'max')" class="dual-range-input absolute inset-0 w-full h-4 z-20" />
             </div>
-            <div class="flex items-center justify-between gap-1.5 text-[11px]">
-              <input id="scr-${d.key}-min" type="number" step="any" value="${d.defMin}" placeholder="최소" oninput="onDualNumberInput('${d.key}')" class="w-full px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-center text-xs text-white font-bold focus:outline-none focus:border-blue-500" />
+            <div class="flex items-center justify-between gap-1 text-[11px]">
+              ${canFlipSign ? `<button type="button" onclick="toggleInputSign('${d.key}', 'min')" title="최소값 부호(±) 전환" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-extrabold text-[10px] shrink-0">±</button>` : ''}
+              <input id="scr-${d.key}-min" type="number" step="any" value="${d.defMin}" placeholder="최소" oninput="onDualNumberInput('${d.key}')" class="w-full min-w-0 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-center text-xs text-white font-bold focus:outline-none focus:border-blue-500" />
               <span class="text-slate-500 font-bold">~</span>
-              <input id="scr-${d.key}-max" type="number" step="any" value="${d.defMax}" placeholder="최대" oninput="onDualNumberInput('${d.key}')" class="w-full px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-center text-xs text-white font-bold focus:outline-none focus:border-blue-500" />
+              <input id="scr-${d.key}-max" type="number" step="any" value="${d.defMax}" placeholder="최대" oninput="onDualNumberInput('${d.key}')" class="w-full min-w-0 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-center text-xs text-white font-bold focus:outline-none focus:border-blue-500" />
+              ${canFlipSign ? `<button type="button" onclick="toggleInputSign('${d.key}', 'max')" title="최대값 부호(±) 전환" class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-extrabold text-[10px] shrink-0">±</button>` : ''}
             </div>
           </div>
         `;
       }).join('');
+
+      const volOn = !!scrFilterEnabled['volSpike'];
+      const vCfg = scrVolConfig || { avgMonths: 6, winMonths: 1, minMult: 2.5, side: 'BUY', minPct: 60 };
+      const volCardHtml = `
+        <div id="scr-card-volSpike" class="sm:col-span-2 lg:col-span-2 p-2.5 rounded-xl bg-slate-950 border ${volOn ? 'border-blue-500/60' : 'border-slate-800 opacity-65'} space-y-2 transition">
+          <div class="flex items-center justify-between gap-1">
+            <label class="text-[11px] font-extrabold text-slate-200 truncate">📊 거래량 급증 (과거 평균 대비 배수 · 매수/매도 비중)</label>
+            <button type="button" id="scr-toggle-volSpike" onclick="toggleScreenerCard('volSpike')" class="px-2 py-0.5 rounded-md ${volOn ? 'bg-blue-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-400'} text-[10px] font-extrabold shrink-0 transition">${volOn ? '✅ 적용중' : '비적용'}</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+            <div class="flex items-center gap-1 flex-wrap bg-slate-900/80 px-2 py-1.5 rounded-lg border border-slate-800/80">
+              <span class="text-slate-400 font-bold">과거평균</span>
+              <input id="scr-vol-avg-m" type="number" min="1" max="36" step="1" value="${vCfg.avgMonths}" oninput="onVolSpikeInputChange()" class="w-12 px-1 py-0.5 rounded bg-slate-950 border border-slate-700 text-center text-xs text-white font-bold focus:outline-none focus:border-blue-500" />
+              <span class="text-slate-300 font-bold">개월 대비 · 최근</span>
+              <input id="scr-vol-win-m" type="number" min="0.05" max="12" step="0.05" value="${vCfg.winMonths}" title="1=최근 1개월, 0.25=최근 1주, 0.05=당일" oninput="onVolSpikeInputChange()" class="w-14 px-1 py-0.5 rounded bg-slate-950 border border-slate-700 text-center text-xs text-white font-bold focus:outline-none focus:border-blue-500" />
+              <span class="text-slate-300 font-bold">개월 내</span>
+            </div>
+            <div class="flex items-center gap-1 flex-wrap bg-slate-900/80 px-2 py-1.5 rounded-lg border border-slate-800/80">
+              <input id="scr-vol-mult" type="number" min="1.1" max="100" step="0.1" value="${vCfg.minMult}" oninput="onVolSpikeInputChange()" class="w-14 px-1 py-0.5 rounded bg-slate-950 border border-slate-700 text-center text-xs text-amber-300 font-extrabold focus:outline-none focus:border-blue-500" />
+              <span class="text-slate-300 font-bold">배 이상 ·</span>
+              <select id="scr-vol-side" onchange="onVolSpikeInputChange()" class="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-700 text-[11px] font-extrabold text-white focus:outline-none focus:border-blue-500">
+                <option value="BUY" ${vCfg.side === 'BUY' ? 'selected' : ''}>매수비중</option>
+                <option value="SELL" ${vCfg.side === 'SELL' ? 'selected' : ''}>매도비중</option>
+                <option value="ALL" ${vCfg.side === 'ALL' ? 'selected' : ''}>비중무관</option>
+              </select>
+              <input id="scr-vol-pct" type="number" min="0" max="100" step="5" value="${vCfg.minPct}" ${vCfg.side === 'ALL' ? 'disabled' : ''} oninput="onVolSpikeInputChange()" class="w-12 px-1 py-0.5 rounded bg-slate-950 border border-slate-700 text-center text-xs text-white font-bold focus:outline-none focus:border-blue-500 ${vCfg.side === 'ALL' ? 'opacity-40' : ''}" />
+              <span class="text-slate-300 font-bold">%↑</span>
+            </div>
+          </div>
+        </div>
+      `;
+      box.insertAdjacentHTML('beforeend', volCardHtml);
       updateScreenerActiveBadge();
     }
 
     function resetScreenerFilters() {
       Object.keys(scrFilterEnabled).forEach(k => { scrFilterEnabled[k] = false; });
+      Object.keys(scrSignalEnabled).forEach(k => { scrSignalEnabled[k] = false; });
       localStorage.setItem('sutock_scr_enabled', JSON.stringify(scrFilterEnabled));
+      localStorage.setItem('sutock_scr_signals', JSON.stringify(scrSignalEnabled));
       initScreenerControls();
       runScreener(true);
     }
@@ -1885,6 +2069,9 @@
 
       const mkt = document.getElementById('scr-market')?.value || 'ALL';
       const sortBy = document.getElementById('scr-sort')?.value || 'TRADING_VALUE';
+      const activeSignals = SCREENER_SIGNAL_DEFS.filter(sig => scrSignalEnabled[sig.key]).map(sig => sig.key);
+      const volFilterOn = !!scrFilterEnabled['volSpike'];
+      const volCfg = getVolSpikeConfigFromInputs();
 
       const activeRanges = [];
       for (const d of SCREENER_RANGE_DEFS) {
@@ -1899,7 +2086,19 @@
       }
 
       let res = analyzedStocks.filter(s => {
+        s._volMatch = null;
         if (mkt !== 'ALL' && s.market !== mkt) return false;
+        if (activeSignals.length) {
+          const sSigs = Array.isArray(s.signals) ? s.signals : [];
+          if (!activeSignals.some(sig => sSigs.includes(sig))) return false;
+        }
+        if (volFilterOn) {
+          const vm = evaluateVolumeSpike(s, volCfg);
+          if (!vm) return false;
+          s._volMatch = vm;
+        } else if (sortBy === 'VOL_SPIKE_DESC') {
+          s._volMatch = evaluateVolumeSpike(s, { ...volCfg, minMult: 0, side: 'ALL', minPct: 0 });
+        }
         for (const r of activeRanges) {
           const val = r.getVal(s);
           if (val === null || val === undefined || !isFinite(Number(val))) return false;
@@ -1927,6 +2126,8 @@
       chartViewOffset = 0;
       chartHoverIdx = -1;
       factorHoverCol = -1;
+      buybackHoverIdx = -1;
+      buybackTableExpanded = false;
       activeDrawTool = null;
       pendingTrendAnchor = null;
       switchTab('DETAIL');
@@ -1943,6 +2144,10 @@
       if (!hidden) {
         if (sec === 'chart') renderCharts();
         if (sec === 'factors') renderFactorHistoryChart();
+        if (sec === 'buybacks') {
+          const s = analyzedStocks.find(x => x.ticker === currentTicker);
+          if (s) renderBuybackHistoryChart(s);
+        }
       }
     }
 
@@ -2735,80 +2940,75 @@
       const ctx = canvas.getContext('2d');
       ctx.scale(dpr, dpr);
 
-      const mBars = (s.monthlyPrices || []).slice(-60);
       const isQ = factorPeriodMode === 'QUARTERLY';
       const rawRows = isQ ? (s.quarterlyHistory || []) : (s.history || []);
-      const rowMap = new Map(rawRows.map(r => [r.label, r]));
+      const monthly = (s.monthlyPrices || []).slice(-60);
 
-      // Build exact 20-quarter or 5-year slot axis anchored to the latest month
-      const slots = [];
-      if (mBars.length) {
-        const lastYm = String(mBars[mBars.length - 1][0]);
-        let endYr = Number(lastYm.slice(0, 4));
-        let endMo = Number(lastYm.slice(5, 7));
-        if (isQ) {
-          let endQ = Math.floor((endMo - 1) / 3) + 1;
-          for (let i = 19; i >= 0; i--) {
-            let totalQ = endYr * 4 + (endQ - 1) - i;
-            let y = Math.floor(totalQ / 4);
-            let q = (totalQ % 4) + 1;
-            const lbl = `${String(y).slice(2)}.${q}Q`;
-            const targetYm = `${y}-${String(q * 3).padStart(2, '0')}`;
-            slots.push({ label: lbl, targetYm, row: rowMap.get(lbl) || null });
-          }
-        } else {
-          for (let i = 4; i >= 0; i--) {
-            let y = endYr - i;
-            const lbl = String(y);
-            slots.push({ label: lbl, targetYm: `${y}-12`, row: rowMap.get(lbl) || null });
+      // Build complete 20-quarter or 5-year timeline slots so missing quarters show explicit X markers
+      let timelineCols = [];
+      if (isQ) {
+        const byLbl = new Map(rawRows.map(r => [r.label, r]));
+        const refYm = monthly.length ? monthly[monthly.length - 1][0] : dbUpdatedAt.slice(0, 7);
+        const endYr = Number(refYm.slice(0, 4)) || 2026;
+        const endQ = Math.min(4, Math.max(1, Math.floor((Number(refYm.slice(5, 7)) - 1) / 3) + 1));
+        const allQ = [];
+        for (let y = endYr - 5; y <= endYr; y++) {
+          for (let q = 1; q <= 4; q++) {
+            if (y === endYr && q > endQ) continue;
+            allQ.push(`${String(y).slice(2)}.${q}Q`);
           }
         }
+        const slots20 = allQ.slice(-20);
+        timelineCols = slots20.map(lbl => byLbl.get(lbl) || { label: lbl, _missing: true });
+      } else {
+        timelineCols = rawRows.slice(-5);
       }
 
-      const padL = 52, padR = 20, padT = 22, padB = 34;
-      const plotW = W - padL - padR;
-      const plotH = H - padT - padB;
-      const N = Math.max(1, slots.length);
-      const xOfSlot = idx => padL + ((idx + 0.5) / N) * plotW;
-
-      // Background 60-month price bars
-      if (mBars.length) {
-        let maxP = 1;
-        mBars.forEach(b => { if (Number(b[1]) > maxP) maxP = Number(b[1]); });
-        const bw = Math.max(2, (plotW / mBars.length) * 0.55);
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.13)';
-        mBars.forEach((b, i) => {
-          const x = padL + ((i + 0.5) / mBars.length) * plotW;
-          const h = (Number(b[1]) / maxP) * (plotH * 0.85);
-          ctx.fillRect(x - bw / 2, padT + plotH - h, bw, h);
-        });
-      }
-
-      if (!rawRows.length) {
+      if (!timelineCols.length) {
         ctx.fillStyle = '#94a3b8';
         ctx.font = '600 12px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('재무제표 이력이 아직 수집되지 않았습니다. GitHub Actions 동기화 후 표시됩니다.', W / 2, H / 2);
+        ctx.fillText('수집된 재무제표 이력이 없습니다.', W / 2, H / 2);
         ctx.textAlign = 'left';
         return;
       }
 
-      const colors = ['#34d399', '#38bdf8', '#fbbf24'];
+      const padL = 56, padR = 24, padT = 24, padB = 34;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const N = timelineCols.length;
+      const xOf = idx => padL + ((idx + 0.5) / N) * plotW;
+
+      // 60-Month Background Stock Price Bars
+      if (monthly.length) {
+        let maxM = 1;
+        monthly.forEach(m => { if (Number(m[1]) > maxM) maxM = Number(m[1]); });
+        const mW = Math.max(2, (plotW / monthly.length) * 0.55);
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.12)';
+        monthly.forEach((m, mi) => {
+          const mx = padL + ((mi + 0.5) / monthly.length) * plotW;
+          const mh = (Number(m[1]) / maxM) * (plotH * 0.86);
+          ctx.fillRect(mx - mW / 2, padT + plotH - mh, mW, mh);
+        });
+      }
+
+      const lineColors = ['#34d399', '#38bdf8', '#fbbf24'];
+      const seriesMeta = [];
 
       activeFactorMetrics.forEach((mKey, mIdx) => {
-        const def = FACTOR_CATALOG.find(d => d.key === mKey) || { key: mKey, label: mKey, kind: 'MULT' };
+        const def = FACTOR_CATALOG.find(c => c.key === mKey) || { key: mKey, label: mKey, kind: 'MULT' };
         const pts = [];
-        slots.forEach((sl, idx) => {
-          const v = sl.row ? sl.row[mKey] : null;
-          if (v !== null && v !== undefined && isFinite(Number(v))) {
-            pts.push({ idx, val: Number(v), slot: sl });
-          }
+        timelineCols.forEach((row, idx) => {
+          const v = (!row._missing && row[mKey] !== null && row[mKey] !== undefined) ? Number(row[mKey]) : null;
+          pts.push({ idx, val: (v !== null && isFinite(v)) ? v : null, row });
         });
-        if (!pts.length) return;
 
-        let minV = Math.min(...pts.map(p => p.val));
-        let maxV = Math.max(...pts.map(p => p.val));
-        if (Math.abs(maxV - minV) < Math.max(1, Math.abs(maxV) * 0.15)) {
+        const validVals = pts.filter(p => p.val !== null).map(p => p.val);
+        if (!validVals.length) return;
+
+        let minV = Math.min(...validVals);
+        let maxV = Math.max(...validVals);
+        if (Math.abs(maxV - minV) < Math.max(0.5, Math.abs(maxV) * 0.15)) {
           const mid = (maxV + minV) / 2;
           const pad = Math.max(1, Math.abs(mid) * 0.25);
           minV = mid - pad;
@@ -2818,8 +3018,10 @@
           minV -= sp * 0.12;
           maxV += sp * 0.12;
         }
+
         const yOf = v => padT + ((maxV - v) / Math.max(0.0001, maxV - minV)) * plotH;
-        const col = colors[mIdx % colors.length];
+        const col = lineColors[mIdx % lineColors.length];
+        seriesMeta.push({ def, col, pts });
 
         if (minV < 0 && maxV > 0) {
           const y0 = yOf(0);
@@ -2827,13 +3029,14 @@
           ctx.setLineDash([4, 4]);
           ctx.strokeStyle = 'rgba(248, 113, 113, 0.45)';
           ctx.beginPath();
-          ctx.moveTo(padL, y0); ctx.lineTo(W - padR, y0);
+          ctx.moveTo(padL, y0);
+          ctx.lineTo(W - padR, y0);
           ctx.stroke();
           ctx.restore();
         }
 
         if (mIdx === 0) {
-          ctx.fillStyle = '#64748b';
+          ctx.fillStyle = '#94a3b8';
           ctx.font = '10px sans-serif';
           [minV, (minV + maxV) / 2, maxV].forEach(tv => {
             ctx.fillText(formatFactorVal(s.ticker, def, tv), 4, yOf(tv) + 3);
@@ -2843,111 +3046,126 @@
         ctx.strokeStyle = col;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        pts.forEach((p, pi) => {
-          const x = xOfSlot(p.idx), y = yOf(p.val);
-          if (pi === 0) ctx.moveTo(x, y);
+        let started = false;
+        pts.forEach(p => {
+          if (p.val === null) { started = false; return; }
+          const x = xOf(p.idx), y = yOf(p.val);
+          if (!started) { ctx.moveTo(x, y); started = true; }
           else ctx.lineTo(x, y);
         });
         ctx.stroke();
 
-        pts.forEach((p, pi) => {
-          const x = xOfSlot(p.idx), y = yOf(p.val);
+        const stepLbl = N <= 6 ? 1 : 4;
+        pts.forEach(p => {
+          const x = xOf(p.idx);
+          if (p.val === null) {
+            if (mIdx === 0) {
+              ctx.fillStyle = '#f87171';
+              ctx.font = 'bold 10px sans-serif';
+              ctx.textAlign = 'center';
+              ctx.fillText('✕', x, padT + plotH / 2 + 4);
+              ctx.textAlign = 'left';
+            }
+            return;
+          }
+          const y = yOf(p.val);
           ctx.fillStyle = col;
           ctx.beginPath();
-          ctx.arc(x, y, 3.8, 0, Math.PI * 2);
+          ctx.arc(x, y, 3.5, 0, Math.PI * 2);
           ctx.fill();
 
-          if (pts.length <= 6 || pi === 0 || pi === pts.length - 1 || pi % 4 === 0) {
-            ctx.fillStyle = col;
-            ctx.font = 'bold 10px sans-serif';
-            ctx.fillText(formatFactorVal(s.ticker, def, p.val), x - 18, mIdx % 2 === 0 ? y - 7 : y + 14);
+          if (p.idx % stepLbl === 0 || p.idx === N - 1) {
+            ctx.font = 'bold 9.5px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(formatFactorVal(s.ticker, def, p.val), x, mIdx % 2 === 0 ? y - 7 : y + 14);
+            ctx.textAlign = 'left';
           }
         });
       });
 
-      // X-Axis Labels + Filing Dates + Missing Data '✕' Markers
-      const step = isQ ? 2 : 1;
-      slots.forEach((sl, idx) => {
-        const x = xOfSlot(idx);
-        const hasAny = sl.row && activeFactorMetrics.some(k => sl.row[k] !== null && sl.row[k] !== undefined);
-        if (!hasAny) {
-          ctx.fillStyle = '#fb7185';
-          ctx.font = 'bold 11px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('✕', x, padT + plotH * 0.45);
-        }
-        if (idx % step === 0 || idx === slots.length - 1) {
-          ctx.textAlign = 'center';
-          ctx.fillStyle = hasAny ? '#e2e8f0' : '#64748b';
-          ctx.font = 'bold 9.5px sans-serif';
-          ctx.fillText(sl.label, x, H - 17);
+      // X-axis Period Labels & Filing Dates underneath
+      const xStep = N <= 6 ? 1 : 2;
+      ctx.textAlign = 'center';
+      timelineCols.forEach((row, idx) => {
+        if (idx % xStep !== 0 && idx !== N - 1) return;
+        const x = xOf(idx);
+        const hasVal = !row._missing && activeFactorMetrics.some(k => row[k] !== null && row[k] !== undefined);
+        ctx.fillStyle = hasVal ? '#cbd5e1' : '#f87171';
+        ctx.font = 'bold 9.5px sans-serif';
+        ctx.fillText(row.label || '', x, H - 18);
 
-          const fDate = sl.row?.filedDate || sl.row?.endDate || '';
-          ctx.fillStyle = hasAny ? '#60a5fa' : '#f43f5e';
-          ctx.font = '8.5px sans-serif';
-          ctx.fillText(hasAny ? (fDate ? fDate.slice(2).replace(/-/g, '.') : '공시완료') : '미공시(✕)', x, H - 6);
-        }
+        const filed = String(row.filedDate || row.endDate || '');
+        const subTxt = hasVal ? (filed.length >= 10 ? filed.slice(2, 10) : filed) : '미공시(✕)';
+        ctx.fillStyle = hasVal ? '#64748b' : '#f87171';
+        ctx.font = '8.5px sans-serif';
+        ctx.fillText(subTxt, x, H - 6);
       });
       ctx.textAlign = 'left';
 
       // Hover / Touch Tooltip
-      if (factorHoverCol >= 0 && factorHoverCol < slots.length) {
-        const sl = slots[factorHoverCol];
-        const x = xOfSlot(factorHoverCol);
+      if (factorHoverCol >= 0 && factorHoverCol < N) {
+        const row = timelineCols[factorHoverCol];
+        const x = xOf(factorHoverCol);
         ctx.save();
         ctx.setLineDash([3, 3]);
         ctx.strokeStyle = '#94a3b8';
         ctx.beginPath();
-        ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH);
+        ctx.moveTo(x, padT);
+        ctx.lineTo(x, padT + plotH);
         ctx.stroke();
         ctx.restore();
 
-        const lines = [`기준기: ${sl.label}${sl.row?.filedDate ? ` (발표 ${sl.row.filedDate})` : ''}`];
-        if (!sl.row) {
+        const filedStr = row.filedDate ? ` (발표 ${row.filedDate})` : '';
+        const lines = [`기준기: ${row.label}${filedStr}`];
+        if (row._missing) {
           lines.push('✕ 해당 분기 재무 데이터 없음');
         } else {
-          activeFactorMetrics.forEach(k => {
-            const def = FACTOR_CATALOG.find(d => d.key === k) || { key: k, label: k, kind: 'MULT' };
-            lines.push(`${def.label}: ${formatFactorVal(s.ticker, def, sl.row[k])}`);
+          seriesMeta.forEach(sm => {
+            const v = row[sm.def.key];
+            lines.push(`${sm.def.label}: ${formatFactorVal(s.ticker, sm.def, v)}`);
           });
         }
 
-        const bw = 185, bh = 16 + lines.length * 15;
+        const bw = 185, bh = 16 + lines.length * 16;
         const bx = Math.min(W - padR - bw, Math.max(padL + 4, x - bw / 2));
         ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
         ctx.strokeStyle = '#38bdf8';
         ctx.fillRect(bx, padT + 4, bw, bh);
         ctx.strokeRect(bx, padT + 4, bw, bh);
-        ctx.font = '10.5px sans-serif';
+        ctx.font = 'bold 10.5px sans-serif';
         lines.forEach((ln, li) => {
-          ctx.fillStyle = li === 0 ? '#f8fafc' : (sl.row ? colors[(li - 1) % colors.length] : '#fda4af');
-          ctx.fillText(ln, bx + 9, padT + 19 + li * 15);
+          ctx.fillStyle = li === 0 ? '#ffffff' : (row._missing ? '#fda4af' : lineColors[(li - 1) % lineColors.length]);
+          ctx.fillText(ln, bx + 9, padT + 19 + li * 16);
         });
       }
 
-      canvas._facMeta = { padL, plotW, count: slots.length };
+      canvas._facMeta = { padL, plotW, count: N };
+      if (!canvas._facBound) {
+        canvas._facBound = true;
+        const onMove = clientX => {
+          const m = canvas._facMeta;
+          if (!m || !m.count) return;
+          const r = canvas.getBoundingClientRect();
+          const ratio = (clientX - r.left - m.padL) / Math.max(1, m.plotW);
+          factorHoverCol = (ratio < 0 || ratio > 1) ? -1 : Math.min(m.count - 1, Math.max(0, Math.floor(ratio * m.count)));
+          renderFactorHistoryChart();
+        };
+        canvas.addEventListener('mousemove', e => onMove(e.clientX));
+        canvas.addEventListener('mouseleave', () => { factorHoverCol = -1; renderFactorHistoryChart(); });
+        canvas.addEventListener('touchstart', e => { if (e.touches[0]) onMove(e.touches[0].clientX); }, { passive: true });
+        canvas.addEventListener('touchmove', e => { if (e.touches[0]) onMove(e.touches[0].clientX); }, { passive: true });
+      }
     }
 
-    (function bindFactorChartEvents() {
-      const canvas = document.getElementById('factor-history-canvas');
-      if (!canvas) return;
-      const move = clientX => {
-        const m = canvas._facMeta;
-        if (!m || !m.count) return;
-        const r = canvas.getBoundingClientRect();
-        const ratio = (clientX - r.left - m.padL) / Math.max(1, m.plotW);
-        factorHoverCol = (ratio < 0 || ratio > 1) ? -1 : Math.min(m.count - 1, Math.max(0, Math.floor(ratio * m.count)));
-        renderFactorHistoryChart();
-      };
-      canvas.addEventListener('mousemove', e => move(e.clientX));
-      canvas.addEventListener('mouseleave', () => { factorHoverCol = -1; renderFactorHistoryChart(); });
-      canvas.addEventListener('touchstart', e => { if (e.touches[0]) move(e.touches[0].clientX); }, { passive: true });
-      canvas.addEventListener('touchmove', e => { if (e.touches[0]) move(e.touches[0].clientX); }, { passive: true });
-    })();
-
-    // ==================== 10. BUYBACKS, STOCK NEWS, HORIZONTAL VOLUME PROFILE ====================
+    // ==================== 10. BUYBACKS (COMBINED CHART FIRST + COLLAPSIBLE TABLE), STOCK NEWS, VOLUME PROFILE ====================
     function setBuybackSideFilter(side) {
       buybackSideFilter = side;
+      const s = analyzedStocks.find(x => x.ticker === currentTicker);
+      if (s) renderBuybackBox(s);
+    }
+
+    function toggleBuybackHistoryTable() {
+      buybackTableExpanded = !buybackTableExpanded;
       const s = analyzedStocks.find(x => x.ticker === currentTicker);
       if (s) renderBuybackBox(s);
     }
@@ -2962,39 +3180,253 @@
         : `https://www.sec.gov/edgar/searchedgar/companysearch`;
       const secOrDartLbl = isKoreanTicker(s.ticker) ? '금감원·네이버 공시 바로가기 ↗' : 'SEC EDGAR 공식 공시 바로가기 ↗';
 
-      const filterBar = `
+      let buyCnt = 0, buySum = 0, sellCnt = 0, sellSum = 0;
+      all.forEach(b => {
+        const amt = Number(b.amount) || 0;
+        if (b.side === 'BUY') { buyCnt++; buySum += amt; }
+        else if (b.side === 'SELL') { sellCnt++; sellSum += amt; }
+      });
+
+      const summaryHeader = `
         <div class="flex items-center justify-between flex-wrap gap-2 mb-2.5 text-xs">
-          <div class="flex items-center gap-1.5">
-            ${[['ALL', `전체 (${all.length})`], ['BUY', '매입'], ['SELL', '매도']].map(([k, lbl]) => `
-              <button type="button" onclick="setBuybackSideFilter('${k}')" class="px-2.5 py-1 rounded-lg font-extrabold ${buybackSideFilter === k ? 'bg-blue-600 text-white' : 'bg-slate-950 text-slate-400 hover:text-white'}">${lbl}</button>
-            `).join('')}
+          <div class="flex items-center gap-3 flex-wrap">
+            <span class="inline-flex items-center gap-1 font-extrabold text-rose-400">■ 매입 ${buyCnt}건${buySum > 0 ? ` (${formatCompactMoney(s.ticker, buySum)})` : ''}</span>
+            <span class="inline-flex items-center gap-1 font-extrabold text-sky-400">■ 매도 ${sellCnt}건${sellSum > 0 ? ` (${formatCompactMoney(s.ticker, sellSum)})` : ''}</span>
           </div>
           <a href="${secOrDartUrl}" target="_blank" rel="noopener noreferrer" class="text-[11px] text-blue-400 hover:text-blue-300 underline font-extrabold">📄 ${secOrDartLbl}</a>
         </div>
       `;
 
-      if (!filtered.length) {
-        box.innerHTML = `${filterBar}<div class="text-xs text-slate-400">수집된 자사주·내부자 거래 내역이 없습니다. 우측 상단 공식 공시 링크에서 원문을 확인할 수 있습니다.</div>`;
+      const chartHtml = `
+        <div class="relative rounded-xl bg-[#070b14] border border-slate-800 p-2 mb-3">
+          <canvas id="buyback-history-canvas" class="chart-canvas"></canvas>
+        </div>
+      `;
+
+      const toggleBtnHtml = `
+        <div class="flex items-center justify-between gap-2">
+          <button type="button" onclick="toggleBuybackHistoryTable()" class="w-full py-2 px-3 rounded-xl bg-slate-950 hover:bg-slate-800/80 border border-slate-800 text-xs font-extrabold text-slate-200 flex items-center justify-between transition">
+            <span>📋 실제 공시 히스토리 테이블 (${all.length}건)</span>
+            <span class="text-blue-400">${buybackTableExpanded ? '접기 ▲' : '펼쳐보기 ▼'}</span>
+          </button>
+        </div>
+      `;
+
+      let tableSectionHtml = '';
+      if (buybackTableExpanded) {
+        const filterPills = `
+          <div class="flex items-center gap-1.5 mt-3 mb-2 text-xs">
+            ${[['ALL', `전체 (${all.length})`], ['BUY', `매입 (${buyCnt})`], ['SELL', `매도 (${sellCnt})`]].map(([k, lbl]) => `
+              <button type="button" onclick="setBuybackSideFilter('${k}')" class="px-2.5 py-1 rounded-lg font-extrabold ${buybackSideFilter === k ? 'bg-blue-600 text-white' : 'bg-slate-950 text-slate-400 hover:text-white'}">${lbl}</button>
+            `).join('')}
+          </div>
+        `;
+        if (!filtered.length) {
+          tableSectionHtml = `${filterPills}<div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-400">해당 조건의 실제 공시 거래 이력이 없습니다.</div>`;
+        } else {
+          tableSectionHtml = `${filterPills}
+            <div class="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="border-b border-slate-800 text-[11px] text-slate-400 bg-slate-900/70">
+                    <th class="py-2 px-3 font-extrabold">일자</th>
+                    <th class="py-2 px-3 font-extrabold">구분</th>
+                    <th class="py-2 px-3 font-extrabold">주체 · 공시 내용</th>
+                    <th class="py-2 px-3 font-extrabold text-right">거래금액</th>
+                    <th class="py-2 px-3 font-extrabold text-right">원문</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/70">
+                  ${filtered.map(b => {
+                    const isBuy = b.side === 'BUY';
+                    const link = b.sourceUrl || secOrDartUrl;
+                    const srcNm = b.sourceName || (isKoreanTicker(s.ticker) ? '공시원문' : 'SEC 공시');
+                    return `
+                      <tr class="hover:bg-slate-900/60">
+                        <td class="py-2 px-3 text-slate-300 font-bold whitespace-nowrap">${escapeHtml(b.when || '-')}</td>
+                        <td class="py-2 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded text-[10px] font-extrabold ${isBuy ? 'bg-rose-500/15 text-rose-400' : 'bg-sky-500/15 text-sky-400'}">${escapeHtml(b.kind || (isBuy ? '매입' : '매도'))}</span></td>
+                        <td class="py-2 px-3 text-white font-bold">${escapeHtml(b.who || '-')}</td>
+                        <td class="py-2 px-3 text-right font-black ${isBuy ? 'text-rose-300' : 'text-sky-300'} whitespace-nowrap">${b.amount ? formatCompactMoney(s.ticker, b.amount) : '공시접수'}</td>
+                        <td class="py-2 px-3 text-right whitespace-nowrap"><a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" class="text-[11px] text-blue-400 hover:text-blue-300 underline font-bold">🔗 ${escapeHtml(srcNm)} ↗</a></td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          `;
+        }
+      }
+
+      box.innerHTML = `${summaryHeader}${chartHtml}${toggleBtnHtml}${tableSectionHtml}`;
+      requestAnimationFrame(() => renderBuybackHistoryChart(s));
+    }
+
+    function renderBuybackHistoryChart(s) {
+      const canvas = document.getElementById('buyback-history-canvas');
+      if (!canvas) return;
+      const dpr = window.devicePixelRatio || 1;
+      const W = Math.max(300, Math.floor(canvas.getBoundingClientRect().width || 640));
+      const H = 205;
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      canvas.style.height = H + 'px';
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const rawList = Array.isArray(s.buybacks) ? s.buybacks : [];
+      if (!rawList.length) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '600 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('수집된 실제 자사주·내부자 거래 이력이 없습니다 (공시 링크에서 원문 확인 가능)', W / 2, H / 2);
+        ctx.textAlign = 'left';
+        canvas._bbMeta = null;
         return;
       }
 
-      box.innerHTML = `${filterBar}<div class="space-y-2">${filtered.map(b => {
+      // Sort chronologically (oldest -> newest) for timeline chart
+      const chrono = [...rawList].sort((a, b) => String(a.when || '').localeCompare(String(b.when || '')));
+      const padL = 56, padR = 20, padT = 24, padB = 26;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const midY = padT + plotH / 2;
+      const halfH = plotH / 2 - 14;
+
+      let maxAmt = 1;
+      chrono.forEach(b => {
+        const a = Math.abs(Number(b.amount) || 0);
+        if (a > maxAmt) maxAmt = a;
+      });
+
+      // Center zero baseline & top/bottom axis labels
+      ctx.strokeStyle = 'rgba(71, 85, 105, 0.75)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, midY);
+      ctx.lineTo(W - padR, midY);
+      ctx.stroke();
+
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(30, 41, 59, 0.7)';
+      ctx.beginPath();
+      ctx.moveTo(padL, padT + 6); ctx.lineTo(W - padR, padT + 6);
+      ctx.moveTo(padL, padT + plotH - 6); ctx.lineTo(W - padR, padT + plotH - 6);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '10px sans-serif';
+      ctx.fillText(`+${formatCompactMoney(s.ticker, maxAmt)}`, 4, padT + 10);
+      ctx.fillText('0', 36, midY + 3);
+      ctx.fillText(`-${formatCompactMoney(s.ticker, maxAmt)}`, 4, padT + plotH - 3);
+
+      const N = chrono.length;
+      const slotW = plotW / N;
+      const barW = Math.min(34, Math.max(8, slotW * 0.56));
+      const labelStep = N <= 8 ? 1 : Math.ceil(N / 7);
+
+      chrono.forEach((b, idx) => {
+        const cx = padL + (idx + 0.5) * slotW;
         const isBuy = b.side === 'BUY';
-        const link = b.sourceUrl || secOrDartUrl;
-        const srcNm = b.sourceName || (isKoreanTicker(s.ticker) ? '공시원문' : 'SEC 공시');
-        return `
-          <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-xs">
-            <div class="min-w-0">
-              <div class="font-extrabold text-white truncate"><span class="${isBuy ? 'text-rose-400' : 'text-sky-400'}">[${escapeHtml(b.kind || (isBuy ? '매입' : '매도'))}]</span> ${escapeHtml(b.who || '-')}</div>
-              <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(b.when || '-')}</div>
-            </div>
-            <div class="text-right shrink-0">
-              <div class="font-black text-slate-200">${b.amount ? formatCompactMoney(s.ticker, b.amount) : '공시접수'}</div>
-              <a href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" class="text-[10px] text-blue-400 hover:text-blue-300 underline">🔗 ${escapeHtml(srcNm)} ↗</a>
-            </div>
-          </div>
-        `;
-      }).join('')}</div>`;
+        const amt = Math.abs(Number(b.amount) || 0);
+        const col = isBuy ? '#fb7185' : '#38bdf8';
+
+        if (amt > 0) {
+          const barH = Math.max(6, (amt / maxAmt) * halfH);
+          ctx.fillStyle = col;
+          if (isBuy) {
+            ctx.fillRect(cx - barW / 2, midY - barH, barW, barH);
+            if (idx % labelStep === 0 || idx === N - 1) {
+              ctx.font = 'bold 9.5px sans-serif';
+              ctx.textAlign = 'center';
+              ctx.fillText(formatCompactMoney(s.ticker, amt), cx, midY - barH - 4);
+            }
+          } else {
+            ctx.fillRect(cx - barW / 2, midY, barW, barH);
+            if (idx % labelStep === 0 || idx === N - 1) {
+              ctx.font = 'bold 9.5px sans-serif';
+              ctx.textAlign = 'center';
+              ctx.fillText(`-${formatCompactMoney(s.ticker, amt)}`, cx, midY + barH + 11);
+            }
+          }
+        } else {
+          // Disclosure recorded without numeric amount
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(cx, midY, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          if (idx % labelStep === 0 || idx === N - 1) {
+            ctx.font = 'bold 9px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('공시접수', cx, isBuy ? midY - 8 : midY + 14);
+          }
+        }
+
+        if (idx % labelStep === 0 || idx === N - 1) {
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = '9.5px sans-serif';
+          ctx.textAlign = 'center';
+          const dtLbl = String(b.when || '').length >= 10 ? String(b.when).slice(2, 10) : String(b.when || '');
+          ctx.fillText(dtLbl, cx, H - 7);
+        }
+      });
+      ctx.textAlign = 'left';
+
+      // Hover / Touch Tooltip
+      if (buybackHoverIdx >= 0 && buybackHoverIdx < N) {
+        const b = chrono[buybackHoverIdx];
+        const cx = padL + (buybackHoverIdx + 0.5) * slotW;
+        const isBuy = b.side === 'BUY';
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.beginPath();
+        ctx.moveTo(cx, padT); ctx.lineTo(cx, padT + plotH);
+        ctx.stroke();
+        ctx.restore();
+
+        const l1 = `${b.when || '-'} · ${b.kind || (isBuy ? '자사주 매입' : '자사주 매도')}`;
+        const l2 = `금액: ${b.amount ? formatCompactMoney(s.ticker, b.amount) : '공시접수 (원문 참조)'}`;
+        const l3 = String(b.who || '').slice(0, 28);
+        const bw = 205, bh = 54;
+        const bx = Math.min(W - padR - bw, Math.max(padL + 4, cx - bw / 2));
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.96)';
+        ctx.strokeStyle = isBuy ? '#fb7185' : '#38bdf8';
+        ctx.fillRect(bx, padT + 2, bw, bh);
+        ctx.strokeRect(bx, padT + 2, bw, bh);
+        ctx.font = 'bold 10.5px sans-serif';
+        ctx.fillStyle = isBuy ? '#fda4af' : '#7dd3fc';
+        ctx.fillText(l1, bx + 8, padT + 17);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(l2, bx + 8, padT + 33);
+        ctx.font = '10px sans-serif';
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillText(l3, bx + 8, padT + 48);
+      }
+
+      canvas._bbMeta = { padL, plotW, count: N, items: chrono };
+      if (!canvas._bbBound) {
+        canvas._bbBound = true;
+        const onMove = clientX => {
+          const m = canvas._bbMeta;
+          if (!m || !m.count) return;
+          const r = canvas.getBoundingClientRect();
+          const ratio = (clientX - r.left - m.padL) / Math.max(1, m.plotW);
+          buybackHoverIdx = (ratio < 0 || ratio > 1) ? -1 : Math.min(m.count - 1, Math.max(0, Math.floor(ratio * m.count)));
+          const st = analyzedStocks.find(x => x.ticker === currentTicker);
+          if (st) renderBuybackHistoryChart(st);
+        };
+        canvas.addEventListener('mousemove', e => onMove(e.clientX));
+        canvas.addEventListener('mouseleave', () => {
+          buybackHoverIdx = -1;
+          const st = analyzedStocks.find(x => x.ticker === currentTicker);
+          if (st) renderBuybackHistoryChart(st);
+        });
+        canvas.addEventListener('touchstart', e => { if (e.touches[0]) onMove(e.touches[0].clientX); }, { passive: true });
+        canvas.addEventListener('touchmove', e => { if (e.touches[0]) onMove(e.touches[0].clientX); }, { passive: true });
+      }
     }
 
     function renderStockNewsList(s) {
@@ -3426,6 +3858,8 @@
       if (currentTab === 'DETAIL' && currentTicker) {
         renderCharts();
         renderFactorHistoryChart();
+        const st = analyzedStocks.find(x => x.ticker === currentTicker);
+        if (st) renderBuybackHistoryChart(st);
       }
     });
 

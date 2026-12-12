@@ -45,6 +45,34 @@
       -ms-overflow-style: none;
       scrollbar-width: none;
     }
+    .dual-range-input {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      pointer-events: none;
+    }
+    .dual-range-input::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 9999px;
+      background: #38bdf8;
+      border: 2px solid #0f172a;
+      cursor: pointer;
+      pointer-events: auto;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.3);
+    }
+    .dual-range-input::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 9999px;
+      background: #38bdf8;
+      border: 2px solid #0f172a;
+      cursor: pointer;
+      pointer-events: auto;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.3);
+    }
   </style>
 </head>
 <body class="bg-[#070b14] text-slate-100 min-h-screen flex flex-col">
@@ -160,7 +188,7 @@
         <div class="flex items-center justify-between flex-wrap gap-2">
           <div>
             <h2 class="font-black text-base text-white">🎯 실전 다중 팩터 · 이동평균선 스크리너</h2>
-            <p class="text-[11px] text-slate-400">각 조건 카드 우측의 [적용중 / 비적용] 버튼으로 원하는 조건만 개별 활성화할 수 있습니다.</p>
+            <p class="text-[11px] text-slate-400">각 카드에서 [최소 ~ 최대] 범위를 설정하고 우측 [적용중 / 비적용] 버튼으로 개별 활성화할 수 있습니다.</p>
           </div>
           <div class="flex items-center gap-2 flex-wrap">
             <span id="screener-active-badge" class="px-2.5 py-1 rounded-full bg-blue-500/15 border border-blue-500/40 text-blue-300 text-[11px] font-extrabold">적용 필터 0개</span>
@@ -738,18 +766,53 @@
         derivedMonthly = Array.from(mMap.entries()).slice(-60);
       }
 
-      const histArr = f.history || [];
-      const qtrArr = f.quarterlyHistory || [];
+      // Recognize key technical signals for Screener card banner
+      const signals = [];
+      if (dist200D !== null && Math.abs(dist200D) <= 3.5) signals.push('200일선 근접');
+      if (dist200W !== null && Math.abs(dist200W) <= 5.0) signals.push('200주선 근접');
+      if (cs.length >= 65) {
+        const clArr = cs.map(b => Number(b[4]));
+        const m20 = calcSeriesMAFast(clArr, 20);
+        const m60 = calcSeriesMAFast(clArr, 60);
+        const m50 = cs.length >= 205 ? calcSeriesMAFast(clArr, 50) : null;
+        const m200 = cs.length >= 205 ? calcSeriesMAFast(clArr, 200) : null;
+        let gcFound = false;
+        for (let i = Math.max(60, clArr.length - 10); i < clArr.length; i++) {
+          if (m20[i] != null && m60[i] != null && m20[i - 1] != null && m60[i - 1] != null) {
+            if (m20[i] >= m60[i] && m20[i - 1] < m60[i - 1]) { gcFound = true; break; }
+          }
+        }
+        if (!gcFound && m50 && m200) {
+          for (let i = Math.max(200, clArr.length - 15); i < clArr.length; i++) {
+            if (m50[i] >= m200[i] && m50[i - 1] < m200[i - 1]) { gcFound = true; break; }
+          }
+        }
+        if (gcFound) signals.push('골든 크로스');
+      }
+      if (derivedMonthly.length >= 11) {
+        const mCloses = derivedMonthly.map(x => Number(x[1]));
+        const nM = mCloses.length;
+        const prevM = mCloses[nM - 2];
+        const curM = mCloses[nM - 1];
+        const prev10 = mCloses.slice(nM - 11, nM - 1).reduce((a, b) => a + b, 0) / 10;
+        const cur10 = mCloses.slice(nM - 10, nM).reduce((a, b) => a + b, 0) / 10;
+        if (prevM < prev10 && curM >= cur10) signals.push('10월봉 반전');
+      } else if (dist10M !== null && dist10M >= 0 && dist10M <= 3.5 && dayPct > 0) {
+        signals.push('10월봉 반전');
+      }
+
+      const histArr = Array.isArray(f.history) ? f.history : [];
+      const qtrArr = Array.isArray(f.quarterlyHistory) ? f.quarterlyHistory : [];
       const latestRow = histArr.length ? histArr[histArr.length - 1] : (qtrArr.length ? qtrArr[qtrArr.length - 1] : {});
-      const last4Q = qtrArr.slice(-4);
-      const ttmRev = last4Q.reduce((acc, r) => acc + (Number(r.rev) > 0 ? Number(r.rev) : 0), 0);
-      const ttmEps = last4Q.reduce((acc, r) => acc + (isFinite(Number(r.eps)) ? Number(r.eps) : 0), 0);
-      const latestEq = Number(latestRow.tbv || (last4Q.length ? last4Q[last4Q.length - 1].tbv : 0) || 0);
+      const latestQtrRow = qtrArr.length ? qtrArr[qtrArr.length - 1] : {};
+      const latestEq = Number(latestQtrRow.tbv || latestRow.tbv || 0);
+      const recent4Q = qtrArr.slice(-4);
+      const ttmRev = recent4Q.length ? recent4Q.reduce((acc, r) => acc + (Number(r.rev) || 0), 0) : 0;
+      const ttmEps = recent4Q.length === 4 ? recent4Q.reduce((acc, r) => acc + (Number(r.eps) || 0), 0) : 0;
 
       let perVal = Number(f.per || latestRow.per || 0);
-      if (perVal <= 0 && price > 0) {
-        if (Number(latestRow.eps) > 0) perVal = price / Number(latestRow.eps);
-        else if (ttmEps > 0) perVal = price / ttmEps;
+      if (perVal <= 0 && price > 0 && ttmEps > 0) {
+        perVal = price / ttmEps;
       }
 
       let marcapVal = Number(f.marcap || 0);
@@ -790,6 +853,7 @@
         dist200D,
         dist200W,
         dist10M,
+        signals,
         per: perVal,
         forwardPe: Number(f.forwardPe || 0),
         pbr: pbrVal,
@@ -1454,16 +1518,19 @@
         if (sortBy === 'MARCAP') return getUnifiedMcapKrw(b) - getUnifiedMcapKrw(a);
         if (sortBy === 'DAY_DESC') return b.dayPct - a.dayPct;
         if (sortBy === 'DAY_ASC') return a.dayPct - b.dayPct;
-        if (sortBy === 'RET3Y_DESC') return (b.ret3y || -9999) - (a.ret3y || -9999);
-        if (sortBy === 'DD52_ASC') return (a.drawdown52 || 0) - (b.drawdown52 || 0);
-        if (sortBy === 'RSI_ASC') return (a.rsiD || 50) - (b.rsiD || 50);
-        if (sortBy === 'FPER_ASC') return (a.forwardPe > 0 ? a.forwardPe : 9999) - (b.forwardPe > 0 ? b.forwardPe : 9999);
-        if (sortBy === 'PER_ASC') return (a.per > 0 ? a.per : 9999) - (b.per > 0 ? b.per : 9999);
+        if (sortBy === 'RET3Y_DESC') return (b.ret3y ?? -9999) - (a.ret3y ?? -9999);
+        if (sortBy === 'DD52_ASC') return (a.drawdown52 ?? 0) - (b.drawdown52 ?? 0);
+        if (sortBy === 'RSI_ASC') return (a.rsiD ?? 50) - (b.rsiD ?? 50);
+        if (sortBy === 'FPER_ASC') return (a.forwardPe > 0 ? a.forwardPe : 99999) - (b.forwardPe > 0 ? b.forwardPe : 99999);
+        if (sortBy === 'PER_ASC') return (a.per > 0 ? a.per : 99999) - (b.per > 0 ? b.per : 99999);
+        if (sortBy === 'ROE_DESC') return (b.roe ?? -9999) - (a.roe ?? -9999);
+        if (sortBy === 'OPM_DESC') return (b.opMargin ?? -9999) - (a.opMargin ?? -9999);
+        if (sortBy === 'DIV_DESC') return (b.divYield ?? 0) - (a.divYield ?? 0);
         return 0;
       });
     }
 
-    function buildStockCardHtml(s) {
+    function buildStockCardHtml(s, showSignals = false) {
       const isStar = watchlistSet.has(s.ticker);
       const up = s.dayPct >= 0;
       const tvText = s.market === 'KR'
@@ -1473,6 +1540,17 @@
       const perTxt = s.per > 0 ? `${s.per.toFixed(1)}x` : 'N/A';
       const fperTxt = s.forwardPe > 0 ? `${s.forwardPe.toFixed(1)}x` : 'N/A';
       const roeTxt = s.roe !== 0 ? `${s.roe.toFixed(1)}%` : 'N/A';
+
+      const signalsHtml = (showSignals && Array.isArray(s.signals) && s.signals.length)
+        ? `<div class="flex-1 flex items-center justify-center flex-wrap gap-1 px-1">${s.signals.map(sig => {
+            const cls = sig === '골든 크로스'
+              ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+              : (sig === '10월봉 반전'
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : 'bg-blue-500/15 border-blue-500/40 text-blue-300');
+            return `<span class="px-2 py-0.5 rounded-full border text-[10px] font-extrabold whitespace-nowrap ${cls}">${escapeHtml(sig)}</span>`;
+          }).join('')}</div>`
+        : '';
 
       return `
         <div onclick="openStockDetail('${escapeHtml(s.ticker)}')" class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 hover:border-blue-500/60 hover:bg-slate-900 transition cursor-pointer flex items-center justify-between gap-3">
@@ -1490,6 +1568,7 @@
               RSI ${Math.round(s.rsiD)} · 3년 ${s.ret3y >= 0 ? '+' : ''}${Math.round(s.ret3y)}%${s.divYield > 0 ? ` · 배당 ${s.divYield.toFixed(2)}%` : ''}
             </div>
           </div>
+          ${signalsHtml}
           <div class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800/80 text-right text-[11px] space-y-0.5 shrink-0">
             <div class="text-slate-400">거래대금 <strong class="text-slate-200">${tvText}</strong></div>
             <div class="text-slate-400">PER / F.PER <strong class="text-sky-400">${perTxt} / ${fperTxt}</strong></div>
@@ -1525,7 +1604,7 @@
       list = sortStockArray(list, sortBy);
 
       const slice = list.slice(0, homeVisibleLimit);
-      grid.innerHTML = slice.map(buildStockCardHtml).join('');
+      grid.innerHTML = slice.map(s => buildStockCardHtml(s, false)).join('');
       const sumEl = document.getElementById('home-list-summary');
       if (sumEl) sumEl.textContent = `표시 ${slice.length} / 전체 ${list.length}종목 (원화 환율 1$ = ${currentUsdKrwRate.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}원 기준)`;
 
@@ -1557,7 +1636,7 @@
       if (!grid) return;
       const items = analyzedStocks.filter(s => watchlistSet.has(s.ticker));
       grid.innerHTML = items.length
-        ? items.map(buildStockCardHtml).join('')
+        ? items.map(s => buildStockCardHtml(s, false)).join('')
         : `<div class="col-span-full p-5 rounded-2xl bg-slate-900 border border-slate-800 text-xs text-slate-400">관심종목이 비어 있습니다. 종목 카드의 별(☆)을 눌러 추가하세요.</div>`;
     }
 
@@ -1656,17 +1735,33 @@
             <div class="font-extrabold text-sm text-white">${escapeHtml(r.title)} <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] text-blue-300">${escapeHtml(r.ticker || '일반')}</span></div>
             <div class="flex items-center gap-1.5">
               ${r.ticker ? `<button type="button" onclick="openStockDetail('${escapeHtml(r.ticker)}')" class="px-2 py-1 rounded bg-blue-600/20 text-blue-300 text-[10px] font-bold">차트 보기</button>` : ''}
-              <button type="button" onclick="savedReports.splice(${i},1); localStorage.setItem('sutock_reports',JSON.stringify(savedReports)); renderReports();" class="px-2 py-1 rounded bg-slate-800 text-rose-300 text-[10px] font-bold">삭제</button>
+              <button type="button" onclick="savedReports.splice(${i}, 1); localStorage.setItem('sutock_reports', JSON.stringify(savedReports)); renderReports();" class="px-2 py-1 rounded bg-slate-800 text-rose-300 text-[10px] font-bold">삭제</button>
             </div>
           </div>
-          <div class="text-[11px] text-blue-300 font-bold">추출 타점 — 목표가: ${r.target ? formatPrice(r.ticker, r.target) : '미지정'} · 손절가: ${r.stop ? formatPrice(r.ticker, r.stop) : '미지정'} (${r.date})</div>
+          <div class="text-[11px] text-blue-400 font-bold">추출 타점 — 목표가: ${r.target ? formatPrice(r.ticker, r.target) : '미지정'} · 손절가: ${r.stop ? formatPrice(r.ticker, r.stop) : '미지정'} (${escapeHtml(r.date || '')})</div>
           <div class="text-xs text-slate-300 whitespace-pre-line">${escapeHtml(r.body)}</div>
         </div>
       `).join('');
     }
 
-    // ==================== 7. SCREENER (WITH PER-CARD APPLY / DISABLE TOGGLE) ====================
+    // ==================== 7. SCREENER (UNIFIED RANGE + PER-CARD APPLY / DISABLE TOGGLE) ====================
     let scrFilterEnabled = JSON.parse(localStorage.getItem('sutock_scr_enabled') || '{}');
+
+    const SCREENER_RANGE_DEFS = [
+      { key: 'ma200D', label: '📈 200일선 괴리율 (%)', min: -50, max: 100, step: 1, defMin: -5, defMax: 10, getVal: s => s.dist200D },
+      { key: 'ma200W', label: '📊 200주선 괴리율 (%)', min: -60, max: 150, step: 1, defMin: -10, defMax: 20, getVal: s => s.dist200W },
+      { key: 'ma10M', label: '🗓️ 10월봉 괴리율 (%)', min: -50, max: 100, step: 1, defMin: -5, defMax: 15, getVal: s => s.dist10M },
+      { key: 'per', label: 'PER (배)', min: 0, max: 150, step: 1, defMin: 1, defMax: 25, getVal: s => (s.per > 0 ? s.per : null) },
+      { key: 'fper', label: 'Forward PER (배)', min: 0, max: 100, step: 1, defMin: 1, defMax: 20, getVal: s => (s.forwardPe > 0 ? s.forwardPe : null) },
+      { key: 'pbr', label: 'PBR (배)', min: 0, max: 30, step: 0.1, defMin: 0.2, defMax: 3.5, getVal: s => (s.pbr > 0 ? s.pbr : null) },
+      { key: 'roe', label: 'ROE (%)', min: -50, max: 150, step: 1, defMin: 12, defMax: 150, getVal: s => s.roe },
+      { key: 'opm', label: '영업이익률 (%)', min: -50, max: 100, step: 1, defMin: 10, defMax: 100, getVal: s => s.opMargin },
+      { key: 'debt', label: '부채비율 (%)', min: 0, max: 500, step: 5, defMin: 0, defMax: 150, getVal: s => s.debtRatio },
+      { key: 'div', label: '배당률 (%)', min: 0, max: 20, step: 0.2, defMin: 2.0, defMax: 20, getVal: s => s.divYield },
+      { key: 'rsi', label: '일봉 RSI', min: 0, max: 100, step: 1, defMin: 15, defMax: 40, getVal: s => s.rsiD },
+      { key: 'dd52', label: '52주 고점대비 (%)', min: -90, max: 0, step: 1, defMin: -60, defMax: -15, getVal: s => s.drawdown52 },
+      { key: 'ret3y', label: '3년 수익률 (%)', min: -80, max: 1000, step: 5, defMin: 20, defMax: 1000, getVal: s => s.ret3y }
+    ];
 
     function setScreenerCardState(key, enabled) {
       scrFilterEnabled[key] = !!enabled;
@@ -1693,63 +1788,82 @@
     }
 
     function updateScreenerActiveBadge() {
-      const cnt = Object.values(scrFilterEnabled).filter(Boolean).length;
+      const cnt = SCREENER_RANGE_DEFS.filter(d => scrFilterEnabled[d.key]).length;
       const badge = document.getElementById('screener-active-badge');
       if (badge) badge.textContent = `적용 필터 ${cnt}개`;
+    }
+
+    function updateDualRangeFill(key, boundMin, boundMax, vMin, vMax) {
+      const fill = document.getElementById(`scr-${key}-fill`);
+      if (!fill) return;
+      const span = Math.max(0.0001, boundMax - boundMin);
+      const leftPct = Math.max(0, Math.min(100, ((vMin - boundMin) / span) * 100));
+      const rightPct = Math.max(0, Math.min(100, ((vMax - boundMin) / span) * 100));
+      fill.style.left = `${leftPct}%`;
+      fill.style.width = `${Math.max(0, rightPct - leftPct)}%`;
+    }
+
+    function onDualRangeInput(key, which) {
+      const minSl = document.getElementById(`scr-${key}-min-sl`);
+      const maxSl = document.getElementById(`scr-${key}-max-sl`);
+      const minIn = document.getElementById(`scr-${key}-min`);
+      const maxIn = document.getElementById(`scr-${key}-max`);
+      if (!minSl || !maxSl || !minIn || !maxIn) return;
+      let vMin = Number(minSl.value);
+      let vMax = Number(maxSl.value);
+      if (vMin > vMax) {
+        if (which === 'min') { vMin = vMax; minSl.value = vMin; }
+        else { vMax = vMin; maxSl.value = vMax; }
+      }
+      minIn.value = vMin;
+      maxIn.value = vMax;
+      updateDualRangeFill(key, Number(minSl.min), Number(minSl.max), vMin, vMax);
+      setScreenerCardState(key, true);
+      runScreener();
+    }
+
+    function onDualNumberInput(key) {
+      const minSl = document.getElementById(`scr-${key}-min-sl`);
+      const maxSl = document.getElementById(`scr-${key}-max-sl`);
+      const minIn = document.getElementById(`scr-${key}-min`);
+      const maxIn = document.getElementById(`scr-${key}-max`);
+      if (!minSl || !maxSl || !minIn || !maxIn) return;
+      const bMin = Number(minSl.min);
+      const bMax = Number(minSl.max);
+      const vMin = minIn.value !== '' ? Number(minIn.value) : bMin;
+      const vMax = maxIn.value !== '' ? Number(maxIn.value) : bMax;
+      if (isFinite(vMin)) minSl.value = Math.min(bMax, Math.max(bMin, vMin));
+      if (isFinite(vMax)) maxSl.value = Math.min(bMax, Math.max(bMin, vMax));
+      updateDualRangeFill(key, bMin, bMax, Number(minSl.value), Number(maxSl.value));
+      setScreenerCardState(key, true);
+      runScreener();
     }
 
     function initScreenerControls() {
       const box = document.getElementById('screener-filters-grid');
       if (!box) return;
-      const defs = [
-        { key: 'perMax', id: 'scr-per-max', label: 'PER 상한 (≤)', ph: '25', min: 1, max: 100, step: 1, defVal: 25 },
-        { key: 'fperMax', id: 'scr-fper-max', label: 'Forward PER 상한 (≤)', ph: '20', min: 1, max: 80, step: 1, defVal: 20 },
-        { key: 'pbrMax', id: 'scr-pbr-max', label: 'PBR 상한 (≤)', ph: '3.5', min: 0.2, max: 20, step: 0.2, defVal: 3.5 },
-        { key: 'roeMin', id: 'scr-roe-min', label: 'ROE 하한 (≥ %)', ph: '12', min: -20, max: 60, step: 1, defVal: 12 },
-        { key: 'opmMin', id: 'scr-opm-min', label: '영업이익률 하한 (≥ %)', ph: '10', min: -20, max: 60, step: 1, defVal: 10 },
-        { key: 'debtMax', id: 'scr-debt-max', label: '부채비율 상한 (≤ %)', ph: '150', min: 10, max: 400, step: 5, defVal: 150 },
-        { key: 'divMin', id: 'scr-div-min', label: '배당률 하한 (≥ %)', ph: '2.0', min: 0, max: 10, step: 0.2, defVal: 2.0 },
-        { key: 'rsiMax', id: 'scr-rsi-max', label: '일봉 RSI 상한 (≤)', ph: '40', min: 15, max: 85, step: 1, defVal: 40 },
-        { key: 'dd52Max', id: 'scr-dd52-max', label: '52주 고점대비 (≤ %)', ph: '-15', min: -70, max: 0, step: 1, defVal: -15 },
-        { key: 'ret3yMin', id: 'scr-ret3y-min', label: '3년 수익률 하한 (≥ %)', ph: '20', min: -50, max: 300, step: 5, defVal: 20 },
-        { key: 'ma200dMax', id: 'scr-ma200d-max', label: '200일선 괴리율 상한 (≤ %)', ph: '10', min: -40, max: 80, step: 1, defVal: 10 },
-        { key: 'ma200wMax', id: 'scr-ma200w-max', label: '200주선 괴리율 상한 (≤ %)', ph: '20', min: -40, max: 150, step: 2, defVal: 20 },
-        { key: 'ma10mMax', id: 'scr-ma10m-max', label: '10월봉 괴리율 상한 (≤ %)', ph: '15', min: -40, max: 100, step: 1, defVal: 15 }
-      ];
 
-      const maCards = [
-        { key: 'pos200D', id: 'scr-ma200d-pos', label: '📈 200일선 위치', optA: '200일선 위 (정배열)', optB: '200일선 아래 (눌림)' },
-        { key: 'pos200W', id: 'scr-ma200w-pos', label: '📊 200주선 위치', optA: '200주선 위 (장기상승)', optB: '200주선 아래 (장기바닥)' },
-        { key: 'pos10M', id: 'scr-ma10m-pos', label: '🗓️ 10월봉 위치', optA: '10월봉 위 (추세유지)', optB: '10월봉 아래 (이탈)' }
-      ];
-
-      const maSelectsHtml = maCards.map(mc => {
-        const on = !!scrFilterEnabled[mc.key];
-        return `
-          <div id="scr-card-${mc.key}" class="p-2.5 rounded-xl bg-slate-950 border ${on ? 'border-blue-500/60' : 'border-slate-800 opacity-65'} space-y-1.5 transition">
-            <div class="flex items-center justify-between gap-1">
-              <label class="text-[11px] font-extrabold text-blue-300 truncate">${mc.label}</label>
-              <button type="button" id="scr-toggle-${mc.key}" onclick="toggleScreenerCard('${mc.key}')" class="px-2 py-0.5 rounded-md ${on ? 'bg-blue-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-400'} text-[10px] font-extrabold shrink-0 transition">${on ? '✅ 적용중' : '비적용'}</button>
-            </div>
-            <select id="${mc.id}" onchange="setScreenerCardState('${mc.key}', true); runScreener();" class="w-full px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-bold">
-              <option value="ABOVE">${mc.optA}</option>
-              <option value="BELOW">${mc.optB}</option>
-            </select>
-          </div>
-        `;
-      }).join('');
-
-      box.innerHTML = maSelectsHtml + defs.map(d => {
+      box.innerHTML = SCREENER_RANGE_DEFS.map(d => {
         const on = !!scrFilterEnabled[d.key];
+        const span = Math.max(0.0001, d.max - d.min);
+        const lPct = ((d.defMin - d.min) / span) * 100;
+        const wPct = Math.max(0, ((d.defMax - d.defMin) / span) * 100);
         return `
-          <div id="scr-card-${d.key}" class="p-2.5 rounded-xl bg-slate-950 border ${on ? 'border-blue-500/60' : 'border-slate-800 opacity-65'} space-y-1.5 transition">
+          <div id="scr-card-${d.key}" class="p-2.5 rounded-xl bg-slate-950 border ${on ? 'border-blue-500/60' : 'border-slate-800 opacity-65'} space-y-2 transition">
             <div class="flex items-center justify-between gap-1">
-              <label class="text-[11px] font-bold text-slate-300 truncate">${d.label}</label>
+              <label class="text-[11px] font-extrabold text-slate-200 truncate">${d.label}</label>
               <button type="button" id="scr-toggle-${d.key}" onclick="toggleScreenerCard('${d.key}')" class="px-2 py-0.5 rounded-md ${on ? 'bg-blue-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-400'} text-[10px] font-extrabold shrink-0 transition">${on ? '✅ 적용중' : '비적용'}</button>
             </div>
-            <div class="flex items-center gap-2">
-              <input id="${d.id}-slider" type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${d.defVal}" oninput="document.getElementById('${d.id}').value=this.value; setScreenerCardState('${d.key}', true); runScreener();" class="w-full h-1.5 accent-blue-500 cursor-pointer" />
-              <input id="${d.id}" type="number" step="any" value="${d.defVal}" placeholder="${d.ph}" oninput="const sl=document.getElementById('${d.id}-slider'); if(sl && this.value!=='') sl.value=this.value; setScreenerCardState('${d.key}', true); runScreener();" class="w-16 px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-right text-xs text-white font-bold shrink-0 focus:outline-none focus:border-blue-500" />
+            <div class="relative h-4 flex items-center">
+              <div class="w-full h-1.5 rounded-full bg-slate-800"></div>
+              <div id="scr-${d.key}-fill" style="left:${lPct}%; width:${wPct}%;" class="absolute h-1.5 rounded-full bg-blue-500 pointer-events-none"></div>
+              <input id="scr-${d.key}-min-sl" type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${d.defMin}" oninput="onDualRangeInput('${d.key}', 'min')" class="dual-range-input absolute inset-0 w-full h-4 z-10" />
+              <input id="scr-${d.key}-max-sl" type="range" min="${d.min}" max="${d.max}" step="${d.step}" value="${d.defMax}" oninput="onDualRangeInput('${d.key}', 'max')" class="dual-range-input absolute inset-0 w-full h-4 z-20" />
+            </div>
+            <div class="flex items-center justify-between gap-1.5 text-[11px]">
+              <input id="scr-${d.key}-min" type="number" step="any" value="${d.defMin}" placeholder="최소" oninput="onDualNumberInput('${d.key}')" class="w-full px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-center text-xs text-white font-bold focus:outline-none focus:border-blue-500" />
+              <span class="text-slate-500 font-bold">~</span>
+              <input id="scr-${d.key}-max" type="number" step="any" value="${d.defMax}" placeholder="최대" oninput="onDualNumberInput('${d.key}')" class="w-full px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-center text-xs text-white font-bold focus:outline-none focus:border-blue-500" />
             </div>
           </div>
         `;
@@ -1769,61 +1883,36 @@
       const cntEl = document.getElementById('screener-result-count');
       if (!grid) return;
 
-      const numIfEnabled = (key, id) => {
-        if (!scrFilterEnabled[key]) return null;
-        const raw = document.getElementById(id)?.value;
-        if (raw === undefined || raw === null || String(raw).trim() === '') return null;
-        const n = Number(raw);
-        return isFinite(n) ? n : null;
-      };
-
       const mkt = document.getElementById('scr-market')?.value || 'ALL';
       const sortBy = document.getElementById('scr-sort')?.value || 'TRADING_VALUE';
-      const pos200D = scrFilterEnabled.pos200D ? (document.getElementById('scr-ma200d-pos')?.value || 'ABOVE') : 'ALL';
-      const pos200W = scrFilterEnabled.pos200W ? (document.getElementById('scr-ma200w-pos')?.value || 'ABOVE') : 'ALL';
-      const pos10M = scrFilterEnabled.pos10M ? (document.getElementById('scr-ma10m-pos')?.value || 'ABOVE') : 'ALL';
 
-      const perMax = numIfEnabled('perMax', 'scr-per-max');
-      const fperMax = numIfEnabled('fperMax', 'scr-fper-max');
-      const pbrMax = numIfEnabled('pbrMax', 'scr-pbr-max');
-      const roeMin = numIfEnabled('roeMin', 'scr-roe-min');
-      const opmMin = numIfEnabled('opmMin', 'scr-opm-min');
-      const debtMax = numIfEnabled('debtMax', 'scr-debt-max');
-      const divMin = numIfEnabled('divMin', 'scr-div-min');
-      const rsiMax = numIfEnabled('rsiMax', 'scr-rsi-max');
-      const dd52Max = numIfEnabled('dd52Max', 'scr-dd52-max');
-      const ret3yMin = numIfEnabled('ret3yMin', 'scr-ret3y-min');
-      const ma200dMax = numIfEnabled('ma200dMax', 'scr-ma200d-max');
-      const ma200wMax = numIfEnabled('ma200wMax', 'scr-ma200w-max');
-      const ma10mMax = numIfEnabled('ma10mMax', 'scr-ma10m-max');
+      const activeRanges = [];
+      for (const d of SCREENER_RANGE_DEFS) {
+        if (!scrFilterEnabled[d.key]) continue;
+        const minRaw = document.getElementById(`scr-${d.key}-min`)?.value;
+        const maxRaw = document.getElementById(`scr-${d.key}-max`)?.value;
+        const minVal = (minRaw !== undefined && String(minRaw).trim() !== '' && isFinite(Number(minRaw))) ? Number(minRaw) : null;
+        const maxVal = (maxRaw !== undefined && String(maxRaw).trim() !== '' && isFinite(Number(maxRaw))) ? Number(maxRaw) : null;
+        if (minVal !== null || maxVal !== null) {
+          activeRanges.push({ getVal: d.getVal, minVal, maxVal });
+        }
+      }
 
       let res = analyzedStocks.filter(s => {
         if (mkt !== 'ALL' && s.market !== mkt) return false;
-        if (pos200D === 'ABOVE' && (s.dist200D === null || s.dist200D < 0)) return false;
-        if (pos200D === 'BELOW' && (s.dist200D === null || s.dist200D >= 0)) return false;
-        if (pos200W === 'ABOVE' && (s.dist200W === null || s.dist200W < 0)) return false;
-        if (pos200W === 'BELOW' && (s.dist200W === null || s.dist200W >= 0)) return false;
-        if (pos10M === 'ABOVE' && (s.dist10M === null || s.dist10M < 0)) return false;
-        if (pos10M === 'BELOW' && (s.dist10M === null || s.dist10M >= 0)) return false;
-        if (perMax !== null && (s.per <= 0 || s.per > perMax)) return false;
-        if (fperMax !== null && (s.forwardPe <= 0 || s.forwardPe > fperMax)) return false;
-        if (pbrMax !== null && (s.pbr <= 0 || s.pbr > pbrMax)) return false;
-        if (roeMin !== null && s.roe < roeMin) return false;
-        if (opmMin !== null && (s.opMargin === null || s.opMargin < opmMin)) return false;
-        if (debtMax !== null && (s.debtRatio === null || s.debtRatio > debtMax)) return false;
-        if (divMin !== null && s.divYield < divMin) return false;
-        if (rsiMax !== null && s.rsiD > rsiMax) return false;
-        if (dd52Max !== null && s.drawdown52 > dd52Max) return false;
-        if (ret3yMin !== null && s.ret3y < ret3yMin) return false;
-        if (ma200dMax !== null && (s.dist200D === null || s.dist200D > ma200dMax)) return false;
-        if (ma200wMax !== null && (s.dist200W === null || s.dist200W > ma200wMax)) return false;
-        if (ma10mMax !== null && (s.dist10M === null || s.dist10M > ma10mMax)) return false;
+        for (const r of activeRanges) {
+          const val = r.getVal(s);
+          if (val === null || val === undefined || !isFinite(Number(val))) return false;
+          const n = Number(val);
+          if (r.minVal !== null && n < r.minVal) return false;
+          if (r.maxVal !== null && n > r.maxVal) return false;
+        }
         return true;
       });
       res = sortStockArray(res, sortBy);
 
       if (cntEl) cntEl.textContent = `조건 일치 ${res.length}종목 (상위 ${Math.min(60, res.length)}개 표시)`;
-      grid.innerHTML = res.slice(0, 60).map(buildStockCardHtml).join('');
+      grid.innerHTML = res.slice(0, 60).map(s => buildStockCardHtml(s, true)).join('');
       if (notify) showToast(`적용된 조건으로 ${res.length}종목이 검색되었습니다.`);
     }
 
@@ -2082,7 +2171,10 @@
       const slider = document.getElementById('chart-scroll-slider');
       if (slider) slider.value = maxOffset > 0 ? Math.round((1 - chartViewOffset / maxOffset) * 100) : 100;
 
-      const rightPadBars = Math.max(4, Math.round(visCount * 0.08));
+      const targetExtOn = !!document.getElementById('chk-target-ext')?.checked;
+      const rightPadBars = targetExtOn
+        ? Math.max(20, Math.round(visCount * 0.24))
+        : Math.max(4, Math.round(visCount * 0.08));
       const totalSlots = visible.length + rightPadBars;
       const padL = 10, padR = 66, padT = 16, padB = 22;
       const plotW = W - padL - padR;
@@ -2095,10 +2187,16 @@
       }
 
       const al = savedAlerts.find(a => a.ticker === s.ticker);
-      const tgtPrice = al?.target || s.target?.mean || 0;
-      if (document.getElementById('chk-target-ext')?.checked && tgtPrice > 0) {
-        minP = Math.min(minP, tgtPrice * 0.98);
-        maxP = Math.max(maxP, tgtPrice * 1.02);
+      const extTargets = [];
+      if (targetExtOn) {
+        if (s.target?.high > 0) extTargets.push({ label: 'Bull', price: Number(s.target.high), color: '#f87171' });
+        if (s.target?.mean > 0) extTargets.push({ label: 'Avg', price: Number(s.target.mean), color: '#34d399' });
+        if (s.target?.low > 0) extTargets.push({ label: 'Bear', price: Number(s.target.low), color: '#38bdf8' });
+        if (al?.target > 0) extTargets.push({ label: '목표', price: Number(al.target), color: '#facc15' });
+        extTargets.forEach(t => {
+          minP = Math.min(minP, t.price * 0.98);
+          maxP = Math.max(maxP, t.price * 1.02);
+        });
       }
 
       const span = Math.max(0.0001, maxP - minP);
@@ -2162,18 +2260,50 @@
       drawMA(ind.ma20, 'chk-ma20', '#fbbf24');
       drawMA(ind.ma200, 'chk-ma200', '#f472b6');
 
-      // Target Extension Line
-      if (document.getElementById('chk-target-ext')?.checked && tgtPrice > 0) {
-        const yt = yOf(tgtPrice);
+      // Target Extension Rays (Diagonal projection from latest candle into right future space)
+      if (targetExtOn && extTargets.length && visible.length) {
+        const lastIdx = visible.length - 1;
+        const xLast = xOf(lastIdx);
+        const yLast = yOf(Number(visible[lastIdx][4]));
+        const xEnd = W - padR - 4;
+        const curP = Number(visible[lastIdx][4]) || s.price;
+
         ctx.save();
-        ctx.setLineDash([5, 4]);
-        ctx.strokeStyle = '#facc15';
-        ctx.beginPath();
-        ctx.moveTo(padL, yt);
-        ctx.lineTo(W - padR, yt);
-        ctx.stroke();
-        ctx.fillStyle = '#facc15';
-        ctx.fillText(`목표 ${formatPrice(s.ticker, tgtPrice)}`, padL + 6, yt - 5);
+        const bullObj = extTargets.find(t => t.label === 'Bull');
+        const bearObj = extTargets.find(t => t.label === 'Bear');
+        if (bullObj && bearObj) {
+          ctx.fillStyle = 'rgba(52, 211, 153, 0.06)';
+          ctx.beginPath();
+          ctx.moveTo(xLast, yLast);
+          ctx.lineTo(xEnd, yOf(bullObj.price));
+          ctx.lineTo(xEnd, yOf(bearObj.price));
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        extTargets.forEach(t => {
+          const yt = yOf(t.price);
+          const diffPct = curP > 0 ? (((t.price - curP) / curP) * 100).toFixed(1) : '0.0';
+          const sign = Number(diffPct) >= 0 ? '+' : '';
+          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = t.color;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(xLast, yLast);
+          ctx.lineTo(xEnd, yt);
+          ctx.stroke();
+
+          ctx.setLineDash([]);
+          ctx.fillStyle = t.color;
+          ctx.beginPath();
+          ctx.arc(xEnd, yt, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.font = 'bold 10px sans-serif';
+          ctx.textAlign = 'right';
+          ctx.fillText(`${t.label} ${formatPrice(s.ticker, t.price)} (${sign}${diffPct}%)`, xEnd - 4, yt - 4);
+        });
+        ctx.textAlign = 'left';
         ctx.restore();
       }
 

@@ -413,236 +413,6 @@ def fetch_sec_edgar_fundamentals(tk, cur_px, mcap):
     except Exception as e:
         print(f"SEC EDGAR 파싱 경고 ({tk}):", e)
         return {}
-    try:
-        url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
-        req = Request(url, headers=SEC_HEADERS)
-        with urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        us_gaap = (data.get("facts") or {}).get("us-gaap") or {}
-
-        def parse_end_yq(end_dt):
-            yr = int(end_dt[:4])
-            mo = int(end_dt[5:7])
-            q = (mo - 1) // 3 + 1
-            return yr, q
-
-        def get_annual_records(tags):
-            # Returns dict keyed by end_dt[:10] -> {year, endDate, filedDate, val}
-            by_end = {}
-            for tag in tags:
-                units = (us_gaap.get(tag) or {}).get("units") or {}
-                arr = units.get("USD") or units.get("USD/shares") or units.get("shares") or []
-                for item in arr:
-                    if item.get("form") != "10-K":
-                        continue
-                    end_dt = str(item.get("end") or "")[:10]
-                    filed_dt = str(item.get("filed") or "")[:10]
-                    val = safe_float(item.get("val"))
-                    if len(end_dt) < 10 or val is None:
-                        continue
-                    start_dt = str(item.get("start") or "")[:10]
-                    if len(start_dt) == 10:
-                        try:
-                            days = (datetime.strptime(end_dt, "%Y-%m-%d") - datetime.strptime(start_dt, "%Y-%m-%d")).days
-                            if days < 320:
-                                continue
-                        except Exception:
-                            pass
-                    yr = int(end_dt[:4])
-                    by_end[end_dt] = {"year": yr, "endDate": end_dt, "filedDate": filed_dt, "val": val}
-                if by_end:
-                    break
-            return by_end
-
-        def get_quarterly_records(tags, is_instant=False):
-            # Returns dict keyed by (yr, q) -> {year, q, endDate, filedDate, val}
-            by_yq = {}
-            q_by_end = {}
-            for tag in tags:
-                units = (us_gaap.get(tag) or {}).get("units") or {}
-                arr = units.get("USD") or units.get("USD/shares") or units.get("shares") or []
-                for item in arr:
-                    form = item.get("form")
-                    if form not in ("10-Q", "10-K"):
-                        continue
-                    end_dt = str(item.get("end") or "")[:10]
-                    filed_dt = str(item.get("filed") or "")[:10]
-                    val = safe_float(item.get("val"))
-                    if len(end_dt) < 10 or val is None:
-                        continue
-                    yr, q = parse_end_yq(end_dt)
-                    if is_instant:
-                        rec = {"year": yr, "q": q, "endDate": end_dt, "filedDate": filed_dt, "val": val}
-                        by_yq[(yr, q)] = rec
-                        q_by_end[end_dt] = rec
-                    else:
-                        if form != "10-Q":
-                            continue
-                        start_dt = str(item.get("start") or "")[:10]
-                        if len(start_dt) < 10:
-                            continue
-                        try:
-                            days = (datetime.strptime(end_dt, "%Y-%m-%d") - datetime.strptime(start_dt, "%Y-%m-%d")).days
-                            if 70 <= days <= 110:
-                                rec = {"year": yr, "q": q, "endDate": end_dt, "filedDate": filed_dt, "val": val}
-                                by_yq[(yr, q)] = rec
-                                q_by_end[end_dt] = rec
-                        except Exception:
-                            continue
-                if by_yq:
-                    break
-
-            # Derive Q4 universally for ANY fiscal year calendar (Jan, May, Jun, Aug, Sep, Oct, Dec)
-            if not is_instant:
-                ann_by_end = get_annual_records(tags)
-                sorted_q_ends = sorted(q_by_end.keys())
-                for ann_end, arec in ann_by_end.items():
-                    ayr, aq = parse_end_yq(ann_end)
-                    if (ayr, aq) in by_yq:
-                        continue
-                    try:
-                        ann_dt_obj = datetime.strptime(ann_end, "%Y-%m-%d")
-                    except Exception:
-                        continue
-                    prior_3 = []
-                    for qe in sorted_q_ends:
-                        try:
-                            q_dt_obj = datetime.strptime(qe, "%Y-%m-%d")
-                            diff_days = (ann_dt_obj - q_dt_obj).days
-                            if 55 <= diff_days <= 315:
-                                prior_3.append(q_by_end[qe])
-                        except Exception:
-                            continue
-                    if len(prior_3) == 3:
-                        q4_val = arec["val"] - sum(x["val"] for x in prior_3)
-                        by_yq[(ayr, aq)] = {
-                            "year": ayr,
-                            "q": aq,
-                            "endDate": ann_end,
-                            "filedDate": arec.get("filedDate", ""),
-                            "val": q4_val
-                        }
-            return by_yq
-
-        rev_a_raw = get_annual_records(["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"])
-        op_a_raw = get_annual_records(["OperatingIncomeLoss"])
-        ni_a_raw = get_annual_records(["NetIncomeLoss"])
-        eps_a_raw = get_annual_records(["EarningsPerShareDiluted", "EarningsPerShareBasic"])
-        eq_a_raw = get_annual_records(["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"])
-        liab_a_raw = get_annual_records(["Liabilities"])
-        ocf_a_raw = get_annual_records(["NetCashProvidedByUsedInOperatingActivities"])
-        capex_a_raw = get_annual_records(["PaymentsToAcquirePropertyPlantAndEquipment"])
-
-        def by_year_map(end_dict):
-            out = {}
-            for _, r in sorted(end_dict.items()):
-                out[r["year"]] = r
-            return out
-
-        rev_a = by_year_map(rev_a_raw)
-        op_a = by_year_map(op_a_raw)
-        ni_a = by_year_map(ni_a_raw)
-        eps_a = by_year_map(eps_a_raw)
-        eq_a = by_year_map(eq_a_raw)
-        liab_a = by_year_map(liab_a_raw)
-        ocf_a = by_year_map(ocf_a_raw)
-        capex_a = by_year_map(capex_a_raw)
-
-        years = sorted(set(rev_a.keys()) | set(ni_a.keys()))[-5:]
-        ann_rows = []
-        for yr in years:
-            r_rec = rev_a.get(yr) or ni_a.get(yr) or {}
-            rev = (rev_a.get(yr) or {}).get("val")
-            op_inc = (op_a.get(yr) or {}).get("val")
-            ni = (ni_a.get(yr) or {}).get("val")
-            eps = (eps_a.get(yr) or {}).get("val")
-            eq = (eq_a.get(yr) or {}).get("val")
-            liab = (liab_a.get(yr) or {}).get("val")
-            ocf = (ocf_a.get(yr) or {}).get("val")
-            capex = (capex_a.get(yr) or {}).get("val") or 0.0
-            fcf = (ocf - abs(capex)) if ocf is not None else None
-
-            roe = (ni / eq * 100.0) if (ni is not None and eq and eq > 0) else None
-            op_margin = (op_inc / rev * 100.0) if (op_inc is not None and rev and rev > 0) else None
-            debt_ratio = (liab / eq * 100.0) if (liab is not None and eq and eq > 0) else None
-            per = (cur_px / eps) if (cur_px > 0 and eps and eps > 0) else None
-            pbr = (mcap / eq) if (mcap > 0 and eq and eq > 0) else None
-            psr = (mcap / rev) if (mcap > 0 and rev and rev > 0) else None
-
-            ann_rows.append({
-                "year": yr,
-                "label": str(yr),
-                "endDate": r_rec.get("endDate", ""),
-                "filedDate": r_rec.get("filedDate", ""),
-                "rev": round(rev, 2) if rev is not None else None,
-                "eps": round(eps, 2) if eps is not None else None,
-                "roe": round(roe, 1) if roe is not None else None,
-                "roic": round(roe * 0.8, 1) if roe is not None else None,
-                "fcf": round(fcf, 2) if fcf is not None else None,
-                "per": round(per, 1) if per is not None else None,
-                "pbr": round(pbr, 2) if pbr is not None else None,
-                "psr": round(psr, 2) if psr is not None else None,
-                "debtRatio": round(debt_ratio, 1) if debt_ratio is not None else None,
-                "currentRatio": None,
-                "opMargin": round(op_margin, 1) if op_margin is not None else None,
-                "rps": None, "grossMargin": None, "sga": None,
-                "tbv": round(eq, 2) if eq is not None else None
-            })
-
-        rev_q = get_quarterly_records(["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"], False)
-        op_q = get_quarterly_records(["OperatingIncomeLoss"], False)
-        ni_q = get_quarterly_records(["NetIncomeLoss"], False)
-        eps_q = get_quarterly_records(["EarningsPerShareDiluted", "EarningsPerShareBasic"], False)
-        eq_q = get_quarterly_records(["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], True)
-        liab_q = get_quarterly_records(["Liabilities"], True)
-        ocf_q = get_quarterly_records(["NetCashProvidedByUsedInOperatingActivities"], False)
-        capex_q = get_quarterly_records(["PaymentsToAcquirePropertyPlantAndEquipment"], False)
-
-        yq_keys = sorted(set(rev_q.keys()) | set(ni_q.keys()))[-20:]
-        qtr_rows = []
-        for (yr, q) in yq_keys:
-            lbl = f"{str(yr)[2:]}.{q}Q"
-            base_rec = rev_q.get((yr, q)) or ni_q.get((yr, q)) or {}
-            rev = (rev_q.get((yr, q)) or {}).get("val")
-            op_inc = (op_q.get((yr, q)) or {}).get("val")
-            ni = (ni_q.get((yr, q)) or {}).get("val")
-            eps = (eps_q.get((yr, q)) or {}).get("val")
-            eq = (eq_q.get((yr, q)) or {}).get("val")
-            liab = (liab_q.get((yr, q)) or {}).get("val")
-            ocf = (ocf_q.get((yr, q)) or {}).get("val")
-            capex = (capex_q.get((yr, q)) or {}).get("val") or 0.0
-            fcf = (ocf - abs(capex)) if ocf is not None else None
-
-            roe = ((ni * 4.0) / eq * 100.0) if (ni is not None and eq and eq > 0) else None
-            op_margin = (op_inc / rev * 100.0) if (op_inc is not None and rev and rev > 0) else None
-            debt_ratio = (liab / eq * 100.0) if (liab is not None and eq and eq > 0) else None
-            per = (cur_px / (eps * 4.0)) if (cur_px > 0 and eps and eps > 0) else None
-            pbr = (mcap / eq) if (mcap > 0 and eq and eq > 0) else None
-            psr = (mcap / (rev * 4.0)) if (mcap > 0 and rev and rev > 0) else None
-
-            qtr_rows.append({
-                "year": yr,
-                "label": lbl,
-                "endDate": base_rec.get("endDate", ""),
-                "filedDate": base_rec.get("filedDate", ""),
-                "rev": round(rev, 2) if rev is not None else None,
-                "eps": round(eps, 2) if eps is not None else None,
-                "roe": round(roe, 1) if roe is not None else None,
-                "roic": round(roe * 0.8, 1) if roe is not None else None,
-                "fcf": round(fcf, 2) if fcf is not None else None,
-                "per": round(per, 1) if per is not None else None,
-                "pbr": round(pbr, 2) if pbr is not None else None,
-                "psr": round(psr, 2) if psr is not None else None,
-                "debtRatio": round(debt_ratio, 1) if debt_ratio is not None else None,
-                "currentRatio": None,
-                "opMargin": round(op_margin, 1) if op_margin is not None else None,
-                "rps": None, "grossMargin": None, "sga": None,
-                "tbv": round(eq, 2) if eq is not None else None
-            })
-
-        return {"history": ann_rows, "quarterlyHistory": qtr_rows, "cik": cik}
-    except Exception:
-        return {}
 
 
 def fetch_naver_kr_fundamentals(tk, cur_px):
@@ -1451,6 +1221,25 @@ def build_stock_summary(cs):
     ma200_w = round(sum(w_closes[-200:]) / 200.0, 2) if len(w_closes) >= 200 else None
     ma10_m = round(sum(m_closes[-10:]) / 10.0, 2) if len(m_closes) >= 10 else None
 
+    vol_spike_1m = None
+    if len(cs) >= 26:
+        recent_1m = cs[-21:]
+        base_6m = cs[-147:-21] if len(cs) >= 42 else cs[:-21]
+        base_vols = [safe_float(x[5]) or 0.0 for x in base_6m if (safe_float(x[5]) or 0.0) > 0]
+        if base_vols:
+            avg_v = sum(base_vols) / len(base_vols)
+            if avg_v > 0:
+                best_m = 0.0
+                for b in recent_1m:
+                    bv = safe_float(b[5]) or 0.0
+                    m_val = bv / avg_v
+                    if m_val > best_m:
+                        best_m = m_val
+                        bo, bh, bl, bc = (safe_float(b[1]) or 0.0), (safe_float(b[2]) or 0.0), (safe_float(b[3]) or 0.0), (safe_float(b[4]) or 0.0)
+                        rng = bh - bl
+                        bp = max(0.0, min(100.0, ((bc - bl) / rng) * 100.0)) if rng > 0 else (100.0 if bc >= bo else 0.0)
+                        vol_spike_1m = {"mult": round(m_val, 2), "buyPct": round(bp, 0), "date": str(b[0])[:10]}
+
     return {
         "price": p,
         "prevClose": pv,
@@ -1464,6 +1253,7 @@ def build_stock_summary(cs):
         "ma200D": ma200_d,
         "ma200W": ma200_w,
         "ma10M": ma10_m,
+        "volSpike1M": vol_spike_1m,
         "lastDate": last[0]
     }
 

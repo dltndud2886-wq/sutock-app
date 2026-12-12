@@ -1470,6 +1470,7 @@ def main():
         stocks[tk] = {
             "name": name,
             "market": market,
+            "summary": build_stock_summary(merged_candles),
             "candles": merged_candles,
             "monthlyPrices": monthly_prices,
             "fundamentals": old_fund
@@ -1504,6 +1505,7 @@ def main():
             stocks[tk] = {
                 "name": name,
                 "market": market,
+                "summary": build_stock_summary(merged_candles),
                 "candles": merged_candles,
                 "monthlyPrices": monthly_prices,
                 "fundamentals": old_fund
@@ -1543,6 +1545,8 @@ def main():
         cs = item.get("candles", [])
         if not cs:
             continue
+        sum_obj = build_stock_summary(cs)
+        item["summary"] = sum_obj
         f_full = item.get("fundamentals", {}) or {}
         scalar_fund = {
             "per": f_full.get("per", 0),
@@ -1559,7 +1563,7 @@ def main():
         index_stocks[tk] = {
             "name": item.get("name", tk),
             "market": item.get("market", ""),
-            "summary": build_stock_summary(cs),
+            "summary": item.get("summary") or build_stock_summary(cs),
             "fundamentals": scalar_fund
         }
 

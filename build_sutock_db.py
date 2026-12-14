@@ -447,9 +447,11 @@ def fetch_naver_kr_fundamentals(tk, cur_px):
         cons = integ.get("consensusInfo") or {}
         t_mean = safe_float(cons.get("priceTargetMean"))
         if t_mean and t_mean > 0:
+            t_med = safe_float(cons.get("priceTargetMedian"))
             out["target"] = {
                 "low": safe_float(cons.get("priceTargetLow")),
                 "mean": round(t_mean, 0),
+                "median": round(t_med, 0) if (t_med is not None and t_med > 0) else None,
                 "high": safe_float(cons.get("priceTargetHigh")),
                 "count": int(safe_float(cons.get("recommCount")) or 0)
             }
@@ -856,6 +858,9 @@ def should_refresh_fundamentals(old_fund):
         return True
     if (old_fund.get("per") or 0) <= 0 and (old_fund.get("roe") or 0) == 0 and (old_fund.get("marcap") or 0) <= 0:
         return True
+    old_tgt = old_fund.get("target")
+    if isinstance(old_tgt, dict) and (old_tgt.get("mean") or 0) > 0 and "median" not in old_tgt:
+        return True
     try:
         last_dt = datetime.strptime(old_fund["fund_updated_at"], "%Y-%m-%d")
         return (datetime.now() - last_dt).days >= 7
@@ -1011,16 +1016,26 @@ def fetch_single_fundamental(tk, name, marcap_krx, merged_candles, old_fund, dar
 
         target_obj = naver_data.get("target") or fund.get("target") or {}
         t_mean = safe_float(info.get("targetMeanPrice"))
-        if not target_obj and t_mean is not None and t_mean > 0:
+        if t_mean is not None and t_mean > 0:
             t_low = safe_float(info.get("targetLowPrice"))
             t_high = safe_float(info.get("targetHighPrice"))
+            t_med = safe_float(info.get("targetMedianPrice"))
             t_cnt = safe_float(info.get("numberOfAnalystOpinions"))
-            target_obj = {
-                "low": round(t_low, 2) if (t_low is not None and t_low > 0) else None,
-                "mean": round(t_mean, 2),
-                "high": round(t_high, 2) if (t_high is not None and t_high > 0) else None,
-                "count": int(t_cnt) if t_cnt else 0
-            }
+            if not target_obj or not target_obj.get("mean"):
+                target_obj = {
+                    "low": round(t_low, 2) if (t_low is not None and t_low > 0) else None,
+                    "mean": round(t_mean, 2),
+                    "median": round(t_med, 2) if (t_med is not None and t_med > 0) else None,
+                    "high": round(t_high, 2) if (t_high is not None and t_high > 0) else None,
+                    "count": int(t_cnt) if t_cnt else 0
+                }
+            else:
+                if t_med is not None and t_med > 0:
+                    target_obj["median"] = round(t_med, 2)
+                elif "median" not in target_obj:
+                    target_obj["median"] = None
+        elif isinstance(target_obj, dict) and target_obj and "median" not in target_obj:
+            target_obj["median"] = None
 
         ann_rows, ann_bb = [], []
         try:

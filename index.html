@@ -970,7 +970,7 @@
           summary: { price: 127.53, prevClose: 125.57, dayPct: 1.56, tradingValue: 34770000000, high52: 153.13, low52: 86.62, drawdown52: -16.7, ret3y: 170, rsiD: 46.2, ma200D: 124.8, ma200W: 82.4, ma10M: 121.5, lastDate: '2026-12-11' },
           fundamentals: {
             per: 37.9, forwardPe: 24.5, pbr: 28.4, psr: 19.2, roe: 117.9, opMargin: 62.1, debtRatio: 21.4, divYield: 0.03, marcap: 3120000000000,
-            target: { low: 115, mean: 172.5, high: 220, count: 52 },
+            target: { low: 115, mean: 172.5, median: 175.0, high: 220, count: 52 },
             quarterlyHistory: makeQtrSample(28e9, 58.0, 95.0, 42.0, 26.0),
             history: makeQtrSample(110e9, 60.0, 105.0, 38.0, 28.0).slice(-5),
             buybacks: [
@@ -987,7 +987,7 @@
           summary: { price: 246.80, prevClose: 244.10, dayPct: 1.11, tradingValue: 11800000000, high52: 260.10, low52: 196.00, drawdown52: -5.1, ret3y: 68, rsiD: 54.0, ma200D: 229.4, ma200W: 194.2, ma10M: 235.1, lastDate: '2026-12-11' },
           fundamentals: {
             per: 33.4, forwardPe: 29.1, pbr: 48.2, psr: 8.9, roe: 147.2, opMargin: 31.8, debtRatio: 148.5, divYield: 0.42, marcap: 3740000000000,
-            target: { low: 200, mean: 262.0, high: 300, count: 44 },
+            target: { low: 200, mean: 262.0, median: 260.0, high: 300, count: 44 },
             quarterlyHistory: makeQtrSample(95e9, 31.0, 140.0, 34.0, 45.0),
             history: makeQtrSample(395e9, 31.5, 145.0, 33.4, 48.2).slice(-5),
             buybacks: [
@@ -1003,7 +1003,7 @@
           summary: { price: 1165000, prevClose: 1142000, dayPct: 2.01, tradingValue: 3910000000000, high52: 1320000, low52: 680000, drawdown52: -11.7, ret3y: 862, rsiD: 49.5, ma200D: 1095000, ma200W: 620000, ma10M: 1120000, lastDate: '2026-12-11' },
           fundamentals: {
             per: 11.2, forwardPe: 6.8, pbr: 3.45, psr: 4.9, roe: 42.6, opMargin: 41.2, debtRatio: 44.1, divYield: 0.85, marcap: 821530000000000,
-            target: { low: 980000, mean: 1420000, high: 1650000, count: 28 },
+            target: { low: 980000, mean: 1420000, median: 1400000, high: 1650000, count: 28 },
             quarterlyHistory: makeQtrSample(18e12, 38.0, 39.0, 12.0, 3.2),
             history: makeQtrSample(72e12, 40.0, 42.0, 11.2, 3.45).slice(-5),
             buybacks: [
@@ -2484,6 +2484,7 @@
       if (targetExtOn) {
         if (s.target?.high > 0) extTargets.push({ label: 'Bull', price: Number(s.target.high), color: '#f87171' });
         if (s.target?.mean > 0) extTargets.push({ label: 'Avg', price: Number(s.target.mean), color: '#34d399' });
+        if (s.target?.median > 0) extTargets.push({ label: 'Median', price: Number(s.target.median), color: '#c084fc' });
         if (s.target?.low > 0) extTargets.push({ label: 'Bear', price: Number(s.target.low), color: '#38bdf8' });
         if (al?.target > 0) extTargets.push({ label: '목표', price: Number(al.target), color: '#facc15' });
         extTargets.forEach(t => {
@@ -2573,8 +2574,9 @@
           ctx.closePath();
           ctx.fill();
         }
-
-        extTargets.forEach(t => {
+        const sortedExt = [...extTargets].sort((a, b) => yOf(a.price) - yOf(b.price));
+        let lastExtLblY = -Infinity;
+        sortedExt.forEach(t => {
           const yt = yOf(t.price);
           const diffPct = curP > 0 ? (((t.price - curP) / curP) * 100).toFixed(1) : '0.0';
           const sign = Number(diffPct) >= 0 ? '+' : '';
@@ -2592,9 +2594,13 @@
           ctx.arc(xEnd, yt, 2.5, 0, Math.PI * 2);
           ctx.fill();
 
+          let lblY = yt - 4;
+          if (lblY - lastExtLblY < 12) lblY = lastExtLblY + 12;
+          lastExtLblY = lblY;
+
           ctx.font = 'bold 10px sans-serif';
           ctx.textAlign = 'right';
-          ctx.fillText(`${t.label} ${formatPrice(s.ticker, t.price)} (${sign}${diffPct}%)`, xEnd - 4, yt - 4);
+          ctx.fillText(`${t.label} ${formatPrice(s.ticker, t.price)} (${sign}${diffPct}%)`, xEnd - 4, lblY);
         });
         ctx.textAlign = 'left';
         ctx.restore();
@@ -2935,22 +2941,45 @@
       const mean = Number(t.mean);
       const low = Number(t.low || mean * 0.85);
       const high = Number(t.high || mean * 1.2);
+      const medRaw = Number(t.median);
+      const hasMedian = isFinite(medRaw) && medRaw > 0;
+      const span = Math.max(0.0001, high - low);
+
       const upside = s.price > 0 ? (((mean - s.price) / s.price) * 100).toFixed(1) : '0.0';
-      const posPct = Math.min(100, Math.max(0, ((s.price - low) / Math.max(0.0001, high - low)) * 100));
+      const medUpside = (hasMedian && s.price > 0) ? (((medRaw - s.price) / s.price) * 100).toFixed(1) : null;
+      const posPct = Math.min(100, Math.max(0, ((s.price - low) / span) * 100));
+      const medPosPct = hasMedian ? Math.min(100, Math.max(0, ((medRaw - low) / span) * 100)) : null;
 
       box.innerHTML = `
         <div class="space-y-2.5">
-          <div class="flex items-center justify-between text-xs">
+          <div class="flex items-center justify-between flex-wrap gap-2 text-xs">
             <span class="text-slate-400 font-bold">참여 애널리스트 ${t.count || '-'}명 컨센서스</span>
-            <span class="font-extrabold ${Number(upside) >= 0 ? 'text-rose-400' : 'text-sky-400'}">평균 목표가 대비 ${Number(upside) >= 0 ? '+' : ''}${upside}%</span>
+            <div class="flex items-center gap-3 flex-wrap">
+              ${medUpside !== null ? `<span class="font-extrabold ${Number(medUpside) >= 0 ? 'text-purple-300' : 'text-sky-400'}">중앙값 대비 ${Number(medUpside) >= 0 ? '+' : ''}${medUpside}%</span>` : ''}
+              <span class="font-extrabold ${Number(upside) >= 0 ? 'text-rose-400' : 'text-sky-400'}">평균 목표가 대비 ${Number(upside) >= 0 ? '+' : ''}${upside}%</span>
+            </div>
           </div>
           <div class="relative h-2.5 rounded-full bg-gradient-to-r from-sky-500 via-emerald-400 to-rose-400 my-3">
+            ${medPosPct !== null ? `<div style="left:calc(${medPosPct}% - 5px)" title="중앙값 ${formatPrice(s.ticker, medRaw)}" class="absolute -top-0.5 w-3.5 h-3.5 rounded-full bg-purple-400 border-2 border-slate-950"></div>` : ''}
             <div style="left:calc(${posPct}% - 9px)" class="absolute -top-1.5 w-5 h-5 rounded-full bg-amber-300 border-2 border-slate-950 text-[9px] font-black text-slate-950 flex items-center justify-center">현</div>
           </div>
-          <div class="grid grid-cols-3 gap-2 text-center text-xs">
-            <div class="p-2 rounded-xl bg-slate-950 border border-slate-800"><div class="text-[10px] text-sky-300 font-bold">Bear (최저)</div><div class="font-black text-white mt-0.5">${formatPrice(s.ticker, low)}</div></div>
-            <div class="p-2 rounded-xl bg-slate-950 border border-amber-500/40"><div class="text-[10px] text-amber-300 font-bold">Average (평균)</div><div class="font-black text-white mt-0.5">${formatPrice(s.ticker, mean)}</div></div>
-            <div class="p-2 rounded-xl bg-slate-950 border border-slate-800"><div class="text-[10px] text-rose-300 font-bold">Bull (최고)</div><div class="font-black text-white mt-0.5">${formatPrice(s.ticker, high)}</div></div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+            <div class="p-2 rounded-xl bg-slate-950 border border-slate-800">
+              <div class="text-[10px] text-sky-300 font-bold">Bear (최저)</div>
+              <div class="font-black text-white mt-0.5">${formatPrice(s.ticker, low)}</div>
+            </div>
+            <div class="p-2 rounded-xl bg-slate-950 border border-purple-500/40">
+              <div class="text-[10px] text-purple-300 font-bold">Median (중앙값)</div>
+              <div class="font-black text-white mt-0.5">${hasMedian ? formatPrice(s.ticker, medRaw) : 'N/A'}</div>
+            </div>
+            <div class="p-2 rounded-xl bg-slate-950 border border-amber-500/40">
+              <div class="text-[10px] text-amber-300 font-bold">Average (평균)</div>
+              <div class="font-black text-white mt-0.5">${formatPrice(s.ticker, mean)}</div>
+            </div>
+            <div class="p-2 rounded-xl bg-slate-950 border border-slate-800">
+              <div class="text-[10px] text-rose-300 font-bold">Bull (최고)</div>
+              <div class="font-black text-white mt-0.5">${formatPrice(s.ticker, high)}</div>
+            </div>
           </div>
         </div>
       `;

@@ -101,7 +101,7 @@
     </div>
   </header>
 
-  <!-- 8-Index Global Macro Bar -->
+  <!-- 6-Index Global Macro Bar -->
   <div class="bg-[#090e1a] border-b border-slate-800/80 px-3 sm:px-5 py-2 overflow-x-auto no-scrollbar scale-header">
     <div id="macro-banner-inner" class="max-w-7xl mx-auto flex items-center gap-3 text-xs whitespace-nowrap"></div>
   </div>
@@ -819,9 +819,7 @@
       { id: 'KOSPI', name: 'KOSPI', value: '-', change: '-', up: true, status: 'PENDING' },
       { id: 'KOSDAQ', name: 'KOSDAQ', value: '-', change: '-', up: true, status: 'PENDING' },
       { id: 'VIX', name: 'VIX 공포', value: '-', change: '-', up: false, status: 'PENDING' },
-      { id: 'USDKRW', name: '원/달러', value: '-', change: '-', up: true, status: 'PENDING' },
-      { id: 'US10Y', name: '미 10년물', value: '-', change: '-', up: true, status: 'PENDING' },
-      { id: 'WTI', name: 'WTI 유가', value: '-', change: '-', up: true, status: 'PENDING' }
+      { id: 'USDKRW', name: '원/달러', value: '-', change: '-', up: true, status: 'PENDING' }
     ];
 
     let macroReleases = [
@@ -832,7 +830,7 @@
     const syncStepsState = [
       { id: 'cache', label: '1. 초기 화면 & 로컬 캐시 복원', status: 'RUN', detail: '확인 중...' },
       { id: 'index', label: '2. 클라우드 경량 인덱스 수신', status: 'RUN', detail: '대기 중...' },
-      { id: 'macro', label: '3. 실시간 환율·8대 지수 동기화', status: 'RUN', detail: '대기 중...' },
+      { id: 'macro', label: '3. 실시간 환율·6대 지수 동기화', status: 'RUN', detail: '대기 중...' },
       { id: 'news', label: '4. 주요 경제지표·뉴스 수신', status: 'RUN', detail: '대기 중...' },
       { id: 'full', label: '5. 전체 5년·20분기 DB 동기화', status: 'RUN', detail: '대기 중...' }
     ];
@@ -1290,10 +1288,64 @@
       return await res2.json();
     }
 
+    let liveTargetsCache = {};
+
+    function hasValidTargetData(t) {
+      if (!t || typeof t !== 'object') return false;
+      return Number(t.mean) > 0 || Number(t.high) > 0 || Number(t.low) > 0 || Number(t.median) > 0;
+    }
+
+    function mergeTargetSafely(prevT, rawT, cachedT) {
+      const merged = {};
+      for (const src of [prevT, rawT, cachedT]) {
+        if (!src || typeof src !== 'object') continue;
+        if (Number(src.low) > 0) merged.low = Number(src.low);
+        if (Number(src.mean) > 0) merged.mean = Number(src.mean);
+        if (Number(src.median) > 0) merged.median = Number(src.median);
+        if (Number(src.high) > 0) merged.high = Number(src.high);
+        if (Number(src.count) > 0) merged.count = Number(src.count);
+      }
+      return merged;
+    }
+
+    function mergeFundamentalsSafely(prevF, rawF, tk) {
+      const p = (prevF && typeof prevF === 'object') ? prevF : {};
+      const r = (rawF && typeof rawF === 'object') ? rawF : {};
+      const out = { ...p };
+      for (const [k, v] of Object.entries(r)) {
+        if (k === 'target') continue;
+        if (v == null) continue;
+        if (Array.isArray(v)) {
+          if (v.length > 0 || !Array.isArray(out[k])) out[k] = v;
+        } else if (typeof v === 'number') {
+          if (v !== 0 || out[k] == null) out[k] = v;
+        } else if (v !== '') {
+          out[k] = v;
+        }
+      }
+      out.target = mergeTargetSafely(p.target, r.target, liveTargetsCache[tk]);
+      return out;
+    }
+
+    async function restoreLiveTargetsCache() {
+      try {
+        const cached = await idbGet('sutock_live_targets_v22');
+        if (cached && typeof cached === 'object') {
+          liveTargetsCache = { ...cached, ...liveTargetsCache };
+          for (const [tk, tgt] of Object.entries(liveTargetsCache)) {
+            if (stocksMap[tk] && hasValidTargetData(tgt)) {
+              stocksMap[tk].fundamentals = stocksMap[tk].fundamentals || {};
+              stocksMap[tk].fundamentals.target = mergeTargetSafely(stocksMap[tk].fundamentals.target, tgt, null);
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
     function applyDbPayload(payload, isFullDb = false) {
       if (!payload || typeof payload !== 'object') return 0;
       if (payload.macro && typeof payload.macro === 'object') {
-        const keyMap = { SPX: 'SPX', SP500: 'SPX', NDX: 'NDX', NASDAQ: 'NDX', KOSPI: 'KOSPI', KOSDAQ: 'KOSDAQ', VIX: 'VIX', USDKRW: 'USDKRW', US10Y: 'US10Y', WTI: 'WTI' };
+        const keyMap = { SPX: 'SPX', SP500: 'SPX', NDX: 'NDX', NASDAQ: 'NDX', KOSPI: 'KOSPI', KOSDAQ: 'KOSDAQ', VIX: 'VIX', USDKRW: 'USDKRW' };
         for (const [k, obj] of Object.entries(payload.macro)) {
           const id = keyMap[k];
           const item = macroIndices.find(m => m.id === id);
@@ -1303,8 +1355,6 @@
             if (id === 'USDKRW') {
               currentUsdKrwRate = val;
               item.value = `${val.toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 2 })}원`;
-            } else if (id === 'US10Y') {
-              item.value = `${val.toFixed(2)}%`;
             } else {
               item.value = val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
             }
@@ -1334,7 +1384,7 @@
           market: raw.market || prev.market || ((tk.endsWith('.KS') || tk.endsWith('.KQ')) ? 'KR' : 'US'),
           candles: (isFullDb && Array.isArray(raw.candles) && raw.candles.length) ? raw.candles : (prev.candles || raw.candles || []),
           monthlyPrices: (isFullDb && Array.isArray(raw.monthlyPrices) && raw.monthlyPrices.length) ? raw.monthlyPrices : (prev.monthlyPrices || raw.monthlyPrices || []),
-          fundamentals: { ...(prev.fundamentals || {}), ...(raw.fundamentals || {}) },
+          fundamentals: mergeFundamentalsSafely(prev.fundamentals, raw.fundamentals, tk),
           summary: { ...(prev.summary || {}), ...(raw.summary || {}) }
         };
         stocksMap[tk] = computeStockAnalytics(merged);
@@ -1424,9 +1474,7 @@
         { id: 'NDX', sym: '%5EIXIC', naver: 'https://api.stock.naver.com/index/.IXIC/basic' },
         { id: 'KOSPI', sym: '%5EKS11', naver: 'https://m.stock.naver.com/api/index/KOSPI/basic' },
         { id: 'KOSDAQ', sym: '%5EKQ11', naver: 'https://m.stock.naver.com/api/index/KOSDAQ/basic' },
-        { id: 'VIX', sym: '%5EVIX', naver: 'https://api.stock.naver.com/index/.VIX/basic' },
-        { id: 'US10Y', sym: '%5ETNX', naver: 'https://m.stock.naver.com/front-api/marketIndex/productDetail?category=bond&reutersCode=IRR_US10YT' },
-        { id: 'WTI', sym: 'CL%3DF', naver: 'https://m.stock.naver.com/front-api/marketIndex/productDetail?category=energy&reutersCode=OIL_CL' }
+        { id: 'VIX', sym: '%5EVIX', naver: 'https://api.stock.naver.com/index/.VIX/basic' }
       ];
 
       await Promise.allSettled(targets.map(async t => {
@@ -1461,7 +1509,7 @@
           const val = Number(String(obj?.closePrice || obj?.price || '0').replace(/,/g, ''));
           const chg = Number(String(obj?.fluctuationsRatio || obj?.changeRatio || '0').replace(/,/g, ''));
           if (val > 0) {
-            item.value = t.id === 'US10Y' ? `${val.toFixed(2)}%` : val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            item.value = val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
             item.change = `${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
             item.up = chg >= 0;
             item.status = 'LIVE';
@@ -1472,7 +1520,7 @@
         if (item.status !== 'DB' && item.status !== 'LIVE') {
           item.value = '수신실패';
           item.status = 'ERR';
-          addSyncLog('ERR', `지수 조회 실패 (${t.name}): 프록시 응답 지연`);
+          addSyncLog('ERR', `지수 조회 실패 (${item.name}): 프록시 응답 지연`);
         }
       }));
 
@@ -1480,12 +1528,13 @@
       const errItems = macroIndices.filter(m => m.status === 'ERR');
       const macroStep = syncStepsState.find(s => s.id === 'macro');
       if (macroStep) {
+        const totalCnt = macroIndices.length;
         if (errItems.length === 0) {
           macroStep.status = 'OK';
-          macroStep.detail = `8/8개 완료 (1$=${Math.round(currentUsdKrwRate).toLocaleString()}원)`;
+          macroStep.detail = `${totalCnt}/${totalCnt}개 완료 (1$=${Math.round(currentUsdKrwRate).toLocaleString()}원)`;
         } else {
           macroStep.status = 'ERR';
-          macroStep.detail = `${okCnt}/8개 완료 (${errItems.length}개 지연)`;
+          macroStep.detail = `${okCnt}/${totalCnt}개 완료 (${errItems.length}개 지연)`;
           syncErrorLogs.push(`일부 글로벌 지수 조회 지연: ${errItems.map(x => x.name).join(', ')}`);
         }
       }
@@ -3430,10 +3479,14 @@
       const linkedRep = savedReports.find(r => r.ticker === s.ticker);
       const projLevels = [];
       if (showTargetProj) {
-        if (tgt.high > 0) projLevels.push({ label: 'Bull', price: tgt.high, color: '#fb7185' });
-        if (tgt.mean > 0) projLevels.push({ label: 'Avg', price: tgt.mean, color: '#fbbf24' });
-        if (tgt.median > 0) projLevels.push({ label: 'Med', price: tgt.median, color: '#38bdf8' });
-        if (tgt.low > 0) projLevels.push({ label: 'Bear', price: tgt.low, color: '#94a3b8' });
+        const tHigh = Number(tgt.high) || 0;
+        const tMean = Number(tgt.mean) || 0;
+        const tMed = Number(tgt.median) || 0;
+        const tLow = Number(tgt.low) || 0;
+        if (tHigh > 0) projLevels.push({ label: 'Bull', price: tHigh, color: '#fb7185' });
+        if (tMean > 0) projLevels.push({ label: 'Avg', price: tMean, color: '#fbbf24' });
+        if (tMed > 0) projLevels.push({ label: 'Med', price: tMed, color: '#38bdf8' });
+        if (tLow > 0) projLevels.push({ label: 'Bear', price: tLow, color: '#94a3b8' });
         for (const lv of projLevels) {
           if (lv.price < minP) minP = lv.price;
           if (lv.price > maxP) maxP = lv.price;
@@ -3471,7 +3524,7 @@
       const stepX = candleAreaW / Math.max(1, vis.length);
       const yOf = p => padT + ((maxP - p) / (maxP - minP)) * plotH;
 
-      window._lastChartGeom = { padL, candleAreaW, visLen: vis.length, start };
+      window._lastChartGeom = { padL, padT, candleAreaW, plotH, minP, maxP, visLen: vis.length, start };
 
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
       ctx.lineWidth = 1;
@@ -3684,6 +3737,16 @@
           ctx.textAlign = 'left';
           ctx.fillText(`${lv.label} ${formatStockPrice(lv.price, s.market)} (${upsidePct >= 0 ? '+' : ''}${upsidePct.toFixed(0)}%)`, rightEndX + 3, targetY + 3);
         }
+      } else if (showTargetProj) {
+        const msg = s._targetLoading ? '⏳ 목표가 컨센서스 조회 중...' : '목표가 컨센서스 없음 (N/A)';
+        ctx.font = 'bold 10px sans-serif';
+        const tw = ctx.measureText(msg).width;
+        const bx = Math.max(padL + 6, padL + plotW - tw - 14);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.fillRect(bx, padT + 2, tw + 10, 16);
+        ctx.fillStyle = s._targetLoading ? '#93c5fd' : '#94a3b8';
+        ctx.textAlign = 'left';
+        ctx.fillText(msg, bx + 5, padT + 13);
       }
 
       const drawings = savedChartDrawings[s.ticker] || [];
@@ -3903,109 +3966,332 @@
       const showPopupAt = visIdx => {
         const s = stocksMap[currentDetailTicker];
         const cs = getActiveChartCandles();
-        const c = cs[chartViewStart + visIdx];
+        const baseStart = window._lastChartGeom ? window._lastChartGeom.start : chartViewStart;
+        const c = cs[baseStart + visIdx];
         const popup = document.getElementById('chart-floating-popup');
-        if (!s || !c || !popup) return;
-        popup.classList.remove('hidden');
-        document.getElementById('fp-date').textContent = `${c[0]} (${chartTimeframe === 'D' ? '일봉' : chartTimeframe === 'W' ? '주봉' : '월봉'})`;
-        document.getElementById('fp-ohlc').textContent = `시 ${formatStockPrice(c[1], s.market)} · 고 ${formatStockPrice(c[2], s.market)} · 저 ${formatStockPrice(c[3], s.market)} · 종 ${formatStockPrice(c[4], s.market)}`;
-        const rng = c[2] - c[3];
-        const buyP = rng > 0 ? Math.round(((c[4] - c[3]) / rng) * 100) : (c[4] >= c[1] ? 100 : 0);
-        let extra = `거래량 ${(c[5] || 0).toLocaleString()} · 추정 매수압력 ${buyP}% / 매도압력 ${100 - buyP}%`;
-        if (isKoreanMarket(s)) {
-          const inv = (s.fundamentals?.investorTrends || []).find(t => t.date === String(c[0]).slice(0, 10));
-          if (inv) extra += ` | 기관 ${inv.inst >= 0 ? '+' : ''}${inv.inst.toLocaleString()} · 외인 ${inv.foreign >= 0 ? '+' : ''}${inv.foreign.toLocaleString()} · 개인 ${inv.retail >= 0 ? '+' : ''}${inv.retail.toLocaleString()}`;
+        if (!s || !c || !popup) {
+          popup?.classList.add('hidden');
+          return;
         }
-        document.getElementById('fp-extra').textContent = extra;
-        renderCharts(visIdx);
+        const tfLabel = chartTimeframe === 'D' ? '일봉' : (chartTimeframe === 'W' ? '주봉' : '월봉');
+        const o = Number(c[1]) || 0, h = Number(c[2]) || 0, l = Number(c[3]) || 0, cl = Number(c[4]) || 0, v = Number(c[5]) || 0;
+        const rng = h - l;
+        const buyPct = rng > 0 ? Math.round(Math.max(0, Math.min(100, ((cl - l) / rng) * 100))) : (cl >= o ? 100 : 0);
+        const sellPct = 100 - buyPct;
+
+        document.getElementById('fp-date').textContent = `${c[0]} (${tfLabel})`;
+        document.getElementById('fp-ohlc').textContent = `시 ${formatStockPrice(o, s.market)} · 고 ${formatStockPrice(h, s.market)} · 저 ${formatStockPrice(l, s.market)} · 종 ${formatStockPrice(cl, s.market)}`;
+        document.getElementById('fp-extra').textContent = `거래량 ${Math.round(v).toLocaleString('ko-KR')} · 추정 매수압력 ${buyPct}% / 매도압력 ${sellPct}%`;
+        popup.classList.remove('hidden');
+      };
+
+      const getPriceFromY = clientY => {
+        const rect = canvas.getBoundingClientRect();
+        const geom = window._lastChartGeom;
+        if (!geom || !(geom.plotH > 0)) return stocksMap[currentDetailTicker]?.price || 0;
+        const relY = Math.max(0, Math.min(geom.plotH, clientY - rect.top - geom.padT));
+        return geom.maxP - (relY / geom.plotH) * (geom.maxP - geom.minP);
+      };
+
+      const handleDrawClick = (clientX, clientY) => {
+        if (currentDrawTool === 'NONE' || !currentDetailTicker) return false;
+        const cs = getActiveChartCandles();
+        const visIdx = getBarIndexFromX(clientX);
+        const baseStart = window._lastChartGeom ? window._lastChartGeom.start : chartViewStart;
+        const c = cs[baseStart + visIdx];
+        if (!c) return false;
+        const price = getPriceFromY(clientY);
+        if (!pendingTrendPoint) {
+          pendingTrendPoint = { date: c[0], price };
+          showToast(currentDrawTool === 'TREND' ? '추세선 끝점을 클릭하세요.' : '피보나치 끝점을 클릭하세요.');
+          return true;
+        }
+        savedChartDrawings[currentDetailTicker] = savedChartDrawings[currentDetailTicker] || [];
+        savedChartDrawings[currentDetailTicker].push({
+          type: currentDrawTool,
+          date1: pendingTrendPoint.date,
+          p1: pendingTrendPoint.price,
+          date2: c[0],
+          p2: price
+        });
+        localStorage.setItem('sutock_drawings_v22', JSON.stringify(savedChartDrawings));
+        pendingTrendPoint = null;
+        renderCharts();
+        showToast('차트 작도가 날짜 기준으로 저장되었습니다.');
+        return true;
       };
 
       canvas.addEventListener('mousedown', e => {
-        const visIdx = getBarIndexFromX(e.clientX);
-        const cs = getActiveChartCandles();
-        const c = cs[chartViewStart + visIdx];
-        if (currentDrawTool !== 'NONE' && c) {
-          if (!pendingTrendPoint) {
-            pendingTrendPoint = { date: c[0], price: c[4] };
-            showToast('두 번째 기준 캔들을 클릭/터치하면 작도가 완료됩니다.');
-          } else {
-            const arr = savedChartDrawings[currentDetailTicker] || [];
-            arr.push({ type: currentDrawTool, date1: pendingTrendPoint.date, p1: pendingTrendPoint.price, date2: c[0], p2: c[4] });
-            savedChartDrawings[currentDetailTicker] = arr;
-            localStorage.setItem('sutock_drawings_v22', JSON.stringify(savedChartDrawings));
-            pendingTrendPoint = null;
-            setDrawTool('NONE');
-            renderCharts();
-          }
-          return;
-        }
+        if (handleDrawClick(e.clientX, e.clientY)) return;
         isDragging = true;
         dragStartX = e.clientX;
         dragStartViewStart = chartViewStart;
       });
 
-      window.addEventListener('mousemove', e => {
-        if (!currentDetailTicker) return;
+      canvas.addEventListener('mousemove', e => {
+        const cs = getActiveChartCandles();
+        if (!cs.length) return;
         if (isDragging) {
-          const cs = getActiveChartCandles();
-          const span = chartViewEnd - chartViewStart;
+          const rect = canvas.getBoundingClientRect();
+          const cW = window._lastChartGeom ? window._lastChartGeom.candleAreaW : Math.max(1, rect.width - 84);
+          const span = Math.max(1, chartViewEnd - chartViewStart);
           const dx = e.clientX - dragStartX;
-          const shiftBars = Math.round((dx / Math.max(200, canvas.getBoundingClientRect().width)) * span);
-          chartViewStart = Math.max(0, Math.min(cs.length - span, dragStartViewStart - shiftBars));
+          const shiftBars = Math.round((dx / Math.max(1, cW)) * span);
+          const maxStart = Math.max(0, cs.length - span);
+          chartViewStart = Math.max(0, Math.min(maxStart, dragStartViewStart - shiftBars));
           chartViewEnd = Math.min(cs.length, chartViewStart + span);
           syncChartScrollSlider();
-          renderCharts();
+          renderCharts(-1);
+          return;
         }
+        const visIdx = getBarIndexFromX(e.clientX);
+        showPopupAt(visIdx);
+        renderCharts(visIdx);
       });
 
-      window.addEventListener('mouseup', () => { isDragging = false; });
-
-      canvas.addEventListener('mousemove', e => {
-        if (!isDragging) showPopupAt(getBarIndexFromX(e.clientX));
+      window.addEventListener('mouseup', () => {
+        isDragging = false;
       });
 
       canvas.addEventListener('mouseleave', () => {
+        isDragging = false;
         document.getElementById('chart-floating-popup')?.classList.add('hidden');
         renderCharts(-1);
       });
 
       canvas.addEventListener('wheel', e => {
         e.preventDefault();
-        zoomChart(e.deltaY < 0 ? 1.2 : 0.8);
+        zoomChart(e.deltaY < 0 ? 1.18 : 0.85);
       }, { passive: false });
 
       canvas.addEventListener('touchstart', e => {
-        if (e.touches.length === 1) {
-          isDragging = true;
-          dragStartX = e.touches[0].clientX;
-          dragStartViewStart = chartViewStart;
-          showPopupAt(getBarIndexFromX(e.touches[0].clientX));
-        } else if (e.touches.length === 2) {
+        if (e.touches.length === 2) {
+          const dx = e.touches[0].clientX - e.touches[1].clientX;
+          const dy = e.touches[0].clientY - e.touches[1].clientY;
+          pinchStartDist = Math.hypot(dx, dy);
           isDragging = false;
-          pinchStartDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+        } else if (e.touches.length === 1) {
+          const t = e.touches[0];
+          if (handleDrawClick(t.clientX, t.clientY)) return;
+          isDragging = true;
+          dragStartX = t.clientX;
+          dragStartViewStart = chartViewStart;
+          const visIdx = getBarIndexFromX(t.clientX);
+          showPopupAt(visIdx);
+          renderCharts(visIdx);
         }
-      }, { passive: true });
+      }, { passive: false });
 
       canvas.addEventListener('touchmove', e => {
-        if (e.touches.length === 1 && isDragging) {
-          const cs = getActiveChartCandles();
-          const span = chartViewEnd - chartViewStart;
-          const dx = e.touches[0].clientX - dragStartX;
-          const shiftBars = Math.round((dx / Math.max(200, canvas.getBoundingClientRect().width)) * span);
-          chartViewStart = Math.max(0, Math.min(cs.length - span, dragStartViewStart - shiftBars));
-          chartViewEnd = Math.min(cs.length, chartViewStart + span);
-          syncChartScrollSlider();
-          renderCharts();
-        } else if (e.touches.length === 2 && pinchStartDist > 0) {
-          const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-          if (Math.abs(dist - pinchStartDist) > 15) {
-            zoomChart(dist > pinchStartDist ? 1.15 : 0.85);
+        const cs = getActiveChartCandles();
+        if (!cs.length) return;
+        if (e.touches.length === 2 && pinchStartDist > 0) {
+          e.preventDefault();
+          const dx = e.touches[0].clientX - e.touches[1].clientX;
+          const dy = e.touches[0].clientY - e.touches[1].clientY;
+          const dist = Math.hypot(dx, dy);
+          if (Math.abs(dist - pinchStartDist) > 12) {
+            zoomChart(dist > pinchStartDist ? 1.12 : 0.89);
             pinchStartDist = dist;
           }
+          return;
         }
-      }, { passive: true });
+        if (isDragging && e.touches.length === 1) {
+          e.preventDefault();
+          const t = e.touches[0];
+          const rect = canvas.getBoundingClientRect();
+          const cW = window._lastChartGeom ? window._lastChartGeom.candleAreaW : Math.max(1, rect.width - 84);
+          const span = Math.max(1, chartViewEnd - chartViewStart);
+          const shiftBars = Math.round(((t.clientX - dragStartX) / Math.max(1, cW)) * span);
+          const maxStart = Math.max(0, cs.length - span);
+          chartViewStart = Math.max(0, Math.min(maxStart, dragStartViewStart - shiftBars));
+          chartViewEnd = Math.min(cs.length, chartViewStart + span);
+          syncChartScrollSlider();
+          renderCharts(-1);
+        }
+      }, { passive: false });
 
-      canvas.addEventListener('touchend', () => { isDragging = false; pinchStartDist = 0; });
+      canvas.addEventListener('touchend', () => {
+        isDragging = false;
+        pinchStartDist = 0;
+      });
+    }
+
+    async function fetchTextViaCorsProxies(rawUrl, timeoutMs = 5500) {
+      const enc = encodeURIComponent(rawUrl);
+      const urls = [
+        `https://api.allorigins.win/raw?url=${enc}`,
+        `https://corsproxy.io/?${enc}`,
+        `https://api.codetabs.com/v1/proxy?quest=${enc}`
+      ];
+      return await Promise.any(urls.map(async u => {
+        const res = await fetchWithRetry(u, {}, 0, timeoutMs);
+        const txt = await res.text();
+        if (!txt || txt.length < 20) throw new Error('Empty proxy body');
+        return txt;
+      }));
+    }
+
+    function parseStockAnalysisForecastHtml(htmlText, curPrice) {
+      if (!htmlText) return null;
+      const cleanNum = str => {
+        if (!str) return null;
+        const m = String(str).match(/\$\s*([\d,]+(?:\.\d+)?)/);
+        if (!m) return null;
+        const v = parseFloat(m[1].replace(/,/g, ''));
+        return (isFinite(v) && v > 0) ? v : null;
+      };
+
+      let low = null, mean = null, median = null, high = null, count = 0;
+
+      const cntM = htmlText.match(/According to\s+(\d+)\s+analysts/i)
+        || htmlText.match(/(\d+)\s+(?:Wall Street\s+)?analysts/i);
+      if (cntM) count = parseInt(cntM[1], 10) || 0;
+
+      try {
+        const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+        const tables = Array.from(doc.querySelectorAll('table'));
+        for (const tbl of tables) {
+          const headers = Array.from(tbl.querySelectorAll('thead th, tr:first-child th, tr:first-child td'))
+            .map(el => (el.textContent || '').trim().toLowerCase());
+          const idxLow = headers.findIndex(h => h === 'low');
+          const idxAvg = headers.findIndex(h => h === 'average' || h === 'mean');
+          const idxMed = headers.findIndex(h => h === 'median');
+          const idxHigh = headers.findIndex(h => h === 'high');
+          if (idxLow >= 0 && idxAvg >= 0 && idxHigh >= 0) {
+            const rows = Array.from(tbl.querySelectorAll('tbody tr, tr'));
+            for (const tr of rows) {
+              const cells = Array.from(tr.querySelectorAll('td, th')).map(el => (el.textContent || '').trim());
+              if (cells.length >= Math.max(idxLow, idxAvg, idxHigh) + 1 && /price/i.test(cells[0])) {
+                low = cleanNum(cells[idxLow]);
+                mean = cleanNum(cells[idxAvg]);
+                median = idxMed >= 0 ? cleanNum(cells[idxMed]) : null;
+                high = cleanNum(cells[idxHigh]);
+                break;
+              }
+            }
+          }
+          if (mean) break;
+        }
+      } catch (e) {}
+
+      if (!mean) {
+        const ptM = htmlText.match(/Price Target[^$]{0,30}\$([\d,]+(?:\.\d+)?)/i);
+        if (ptM) mean = parseFloat(ptM[1].replace(/,/g, ''));
+      }
+      if (!low) {
+        const loM = htmlText.match(/lowest is\s*\$([\d,]+(?:\.\d+)?)/i);
+        if (loM) low = parseFloat(loM[1].replace(/,/g, ''));
+      }
+      if (!high) {
+        const hiM = htmlText.match(/highest is\s*\$([\d,]+(?:\.\d+)?)/i);
+        if (hiM) high = parseFloat(hiM[1].replace(/,/g, ''));
+      }
+
+      if (!mean || mean <= 0) return null;
+      if (curPrice > 0 && (mean < curPrice * 0.1 || mean > curPrice * 10)) return null;
+      return { low, mean, median, high, count };
+    }
+
+    async function fetchLiveAnalystTarget(s, forceRefresh = false) {
+      if (!s) return;
+      const curT = s.fundamentals?.target || {};
+      const alreadyComplete = Number(curT.mean) > 0 && Number(curT.high) > 0 && Number(curT.low) > 0 && Number(curT.median) > 0;
+      if (alreadyComplete && !forceRefresh) return;
+      if (s._targetLoading) return;
+      if (s._targetChecked && !forceRefresh && Number(curT.mean) > 0) return;
+
+      s._targetLoading = true;
+      if (currentDetailTicker === s.ticker) {
+        renderAnalystTargetGauge(s);
+        renderCharts();
+      }
+
+      let found = null;
+      try {
+        if (isKoreanMarket(s)) {
+          const code = s.ticker.split('.')[0];
+          const txt = await fetchTextViaCorsProxies(`https://m.stock.naver.com/api/stock/${code}/integration`, 5500);
+          const json = JSON.parse(txt);
+          const cons = json?.consensusInfo || {};
+          const parseK = v => {
+            if (v == null) return null;
+            const n = Number(String(v).replace(/,/g, ''));
+            return (isFinite(n) && n > 0) ? n : null;
+          };
+          const mean = parseK(cons.priceTargetMean);
+          const low = parseK(cons.priceTargetLow);
+          const high = parseK(cons.priceTargetHigh);
+          const median = parseK(cons.priceTargetMedian);
+          const count = parseK(cons.recommCount) || 0;
+          if (mean || high || low) {
+            found = { low, mean, median, high, count };
+          }
+        } else {
+          const sym = s.ticker.toUpperCase();
+          const fhKey = (userSettings.apiKeys?.finnhub || '').trim();
+          if (fhKey) {
+            try {
+              const fRes = await fetchWithRetry(`https://finnhub.io/api/v1/stock/price-target?symbol=${encodeURIComponent(sym)}&token=${encodeURIComponent(fhKey)}`, {}, 0, 5000);
+              const fd = await fRes.json();
+              if (Number(fd?.targetMean) > 0) {
+                found = {
+                  low: Number(fd.targetLow) > 0 ? Number(fd.targetLow) : null,
+                  mean: Number(fd.targetMean),
+                  median: Number(fd.targetMedian) > 0 ? Number(fd.targetMedian) : null,
+                  high: Number(fd.targetHigh) > 0 ? Number(fd.targetHigh) : null,
+                  count: Number(fd.numberAnalysts) || 0
+                };
+              }
+            } catch (e) {}
+          }
+
+          if (!found) {
+            try {
+              const slug = sym.toLowerCase().replace(/-/g, '.');
+              const htmlTxt = await fetchTextViaCorsProxies(`https://stockanalysis.com/stocks/${slug}/forecast/`, 6000);
+              found = parseStockAnalysisForecastHtml(htmlTxt, s.price);
+            } catch (e) {}
+          }
+
+          if (!found) {
+            try {
+              const yTxt = await fetchTextViaCorsProxies(`https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(sym)}?modules=financialData`, 5500);
+              const yj = JSON.parse(yTxt);
+              const fd = yj?.quoteSummary?.result?.[0]?.financialData || {};
+              const rawV = o => {
+                const n = Number(o && typeof o === 'object' ? o.raw : o);
+                return (isFinite(n) && n > 0) ? n : null;
+              };
+              const mean = rawV(fd.targetMeanPrice);
+              if (mean) {
+                found = {
+                  low: rawV(fd.targetLowPrice),
+                  mean,
+                  median: rawV(fd.targetMedianPrice),
+                  high: rawV(fd.targetHighPrice),
+                  count: rawV(fd.numberOfAnalystOpinions) || 0
+                };
+              }
+            } catch (e) {}
+          }
+        }
+
+        if (found && hasValidTargetData(found)) {
+          s.fundamentals = s.fundamentals || {};
+          s.fundamentals.target = mergeTargetSafely(s.fundamentals.target, found, null);
+          liveTargetsCache[s.ticker] = s.fundamentals.target;
+          await idbSet('sutock_live_targets_v22', liveTargetsCache);
+        }
+      } catch (e) {
+      } finally {
+        s._targetLoading = false;
+        s._targetChecked = true;
+        if (currentDetailTicker === s.ticker) {
+          renderAnalystTargetGauge(s);
+          renderCharts();
+        }
+      }
     }
 
     async function fetchStockDetailRealtime(manual = false) {
@@ -4015,6 +4301,8 @@
       const pill = document.getElementById('chart-loading-pill');
       if (spin) spin.classList.remove('hidden');
       if (pill) pill.classList.remove('hidden');
+
+      const targetTask = fetchLiveAnalystTarget(s, manual);
 
       try {
         const sym = encodeURIComponent(s.ticker);
@@ -4041,11 +4329,13 @@
           chgEl.textContent = `${s.dayPct >= 0 ? '+' : ''}${s.dayPct.toFixed(2)}%`;
           chgEl.className = `text-sm font-extrabold ${s.dayPct >= 0 ? 'text-rose-400' : 'text-sky-400'}`;
           renderCharts();
+          checkAllPriceAlerts();
           if (manual) showToast(`${s.name} 최신 시세가 반영되었습니다.`);
         }
       } catch (e) {
         if (manual) showToast('실시간 프록시 응답이 지연되어 저장된 최신 DB 종가를 유지합니다.');
       } finally {
+        await targetTask;
         if (spin) spin.classList.add('hidden');
         if (pill) pill.classList.add('hidden');
       }
@@ -4099,16 +4389,21 @@
       const box = document.getElementById('body-target');
       if (!box) return;
       const tgt = s.fundamentals?.target || {};
-      if (!tgt.mean || tgt.mean <= 0) {
-        box.innerHTML = `<div class="text-xs text-slate-400">애널리스트 공식 목표주가 컨센서스 데이터가 없는 종목입니다 (N/A).</div>`;
+      const meanVal = Number(tgt.mean) || 0;
+      if (!(meanVal > 0)) {
+        if (s._targetLoading) {
+          box.innerHTML = `<div class="text-xs text-blue-300 font-bold flex items-center gap-2"><svg class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle><path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z"></path></svg><span>애널리스트 12개월 목표주가 컨센서스를 실시간 조회하는 중입니다...</span></div>`;
+        } else {
+          box.innerHTML = `<div class="text-xs text-slate-400">애널리스트 공식 목표주가 컨센서스 데이터가 없는 종목입니다 (N/A).</div>`;
+        }
         return;
       }
-      const low = tgt.low || tgt.mean;
-      const high = tgt.high || tgt.mean;
-      const med = tgt.median || null;
+      const low = Number(tgt.low) || meanVal;
+      const high = Number(tgt.high) || meanVal;
+      const med = Number(tgt.median) > 0 ? Number(tgt.median) : null;
       const span = Math.max(1, high - low);
       const curPos = Math.max(2, Math.min(98, ((s.price - low) / span) * 100));
-      const upsideMean = s.price > 0 ? ((tgt.mean - s.price) / s.price) * 100 : 0;
+      const upsideMean = s.price > 0 ? ((meanVal - s.price) / s.price) * 100 : 0;
 
       box.innerHTML = `
         <div class="flex items-center justify-between text-xs flex-wrap gap-2">
@@ -4121,7 +4416,7 @@
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
           <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
             <div class="text-[11px] text-sky-300 font-bold">Bear (최저)</div>
-            <div class="font-black text-white mt-0.5">${formatStockPrice(tgt.low, s.market)}</div>
+            <div class="font-black text-white mt-0.5">${Number(tgt.low) > 0 ? formatStockPrice(tgt.low, s.market) : 'N/A'}</div>
           </div>
           <div class="p-2.5 rounded-xl bg-slate-950 border border-sky-500/40">
             <div class="text-[11px] text-sky-300 font-bold">Median (중앙값)</div>
@@ -4129,11 +4424,11 @@
           </div>
           <div class="p-2.5 rounded-xl bg-slate-950 border border-amber-500/40">
             <div class="text-[11px] text-amber-300 font-bold">Average (평균)</div>
-            <div class="font-black text-white mt-0.5">${formatStockPrice(tgt.mean, s.market)}</div>
+            <div class="font-black text-white mt-0.5">${formatStockPrice(meanVal, s.market)}</div>
           </div>
           <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
             <div class="text-[11px] text-rose-300 font-bold">Bull (최고)</div>
-            <div class="font-black text-white mt-0.5">${formatStockPrice(tgt.high, s.market)}</div>
+            <div class="font-black text-white mt-0.5">${Number(tgt.high) > 0 ? formatStockPrice(tgt.high, s.market) : 'N/A'}</div>
           </div>
         </div>
       `;
@@ -4587,52 +4882,77 @@
     // =========================================================================
     // 10. ALERTS, SYNC MODAL, FULL SETTINGS MODAL & NAVIGATION
     // =========================================================================
+    function evaluateAlertProximity(a) {
+      const s = stocksMap[a.ticker];
+      const targetPx = Number(a.price) || 0;
+      if (!s || !(s.price > 0) || !(targetPx > 0)) {
+        return { state: a.triggered ? 'HIT' : 'WAIT', gapPct: null, curPrice: null };
+      }
+      const curPx = Number(s.price);
+      const gapPct = ((curPx - targetPx) / targetPx) * 100;
+      const isHit = a.type === 'TARGET' ? curPx >= targetPx : curPx <= targetPx;
+      const isNear = !isHit && Math.abs(gapPct) <= 3.0;
+      return {
+        state: (isHit || a.triggered) ? 'HIT' : (isNear ? 'NEAR' : 'WAIT'),
+        gapPct,
+        curPrice: curPx
+      };
+    }
+
+    function buildAlertCardHtml(a, ev, isHomeView) {
+      const s = stocksMap[a.ticker];
+      const mkt = s?.market || 'US';
+      const isTarget = a.type === 'TARGET';
+      const isHit = ev.state === 'HIT';
+      const isNear = ev.state === 'NEAR';
+
+      const borderCls = isHit ? 'border-amber-400' : (isNear ? 'border-cyan-500/60' : 'border-slate-800');
+      const statusBadge = isHit
+        ? `<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-black shrink-0">🚨 타점 도달</span>`
+        : (isNear
+          ? `<span class="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-extrabold shrink-0">⚡ 타점 근접 (${ev.gapPct >= 0 ? '+' : ''}${ev.gapPct.toFixed(1)}%)</span>`
+          : `<span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[10px] font-bold shrink-0">⏳ 대기중${ev.gapPct != null ? ` (${ev.gapPct >= 0 ? '+' : ''}${ev.gapPct.toFixed(1)}%)` : ''}</span>`);
+
+      const curPxTxt = ev.curPrice != null ? ` · 현재가 <strong class="text-white">${formatStockPrice(ev.curPrice, mkt)}</strong>` : '';
+
+      return `<div class="p-2.5 rounded-xl bg-slate-950/90 border ${borderCls} flex items-center justify-between gap-2 text-xs">
+        <div class="min-w-0 space-y-0.5">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${statusBadge}
+            <span class="font-extrabold text-white truncate">${s?.name || a.ticker} (${a.ticker})</span>
+            <span class="font-extrabold ${isTarget ? 'text-emerald-400' : 'text-rose-400'}">${isTarget ? '목표가' : '손절가'} ${formatStockPrice(a.price, mkt)}</span>
+          </div>
+          <div class="text-[11px] text-slate-400 truncate">${a.memo || '사용자 타점 알람'}${curPxTxt}</div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${isHomeView && s ? `<button type="button" onclick="openStockDetail('${a.ticker}')" class="px-2 py-1 rounded bg-blue-600/25 hover:bg-blue-600/40 text-blue-300 text-[11px] font-extrabold">차트</button>` : ''}
+          <button type="button" onclick="deletePriceAlert('${a.id}')" class="px-2 py-1 rounded bg-slate-800 hover:bg-rose-900/60 text-rose-300 text-[11px] font-bold">삭제</button>
+        </div>
+      </div>`;
+    }
+
     function renderHomeAlerts() {
       const box = document.getElementById('home-alerts-list');
       const mBox = document.getElementById('modal-alerts-list');
-      const html = savedAlerts.length
-        ? savedAlerts.map(a => {
-            const s = stocksMap[a.ticker];
-            const isTarget = a.type === 'TARGET';
-            return `<div class="p-2.5 rounded-xl bg-slate-950/90 border ${a.triggered ? 'border-amber-400' : 'border-slate-800'} flex items-center justify-between gap-2 text-xs">
-              <div class="min-w-0">
-                <div class="font-extrabold text-white truncate">${s?.name || a.ticker} (${a.ticker}) · <span class="${isTarget ? 'text-emerald-400' : 'text-rose-400'}">${isTarget ? '목표가' : '손절가'} ${formatStockPrice(a.price, s?.market || 'US')}</span></div>
-                <div class="text-[11px] text-slate-400 truncate">${a.memo || '사용자 타점 알람'}</div>
-              </div>
-              <button type="button" onclick="deletePriceAlert('${a.id}')" class="px-2 py-1 rounded bg-slate-800 hover:bg-rose-900/60 text-rose-300 text-[11px] font-bold shrink-0">삭제</button>
-            </div>`;
-          }).join('')
-        : `<div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 text-xs text-slate-400">등록된 주가·리포트 타점 알람이 없습니다.</div>`;
-      if (box) box.innerHTML = html;
-      if (mBox) mBox.innerHTML = html;
-    }
 
-    function openAlertModal() {
-      document.getElementById('alert-modal')?.classList.remove('hidden');
-      const banner = document.getElementById('modal-report-sync-banner');
-      if (banner) {
-        const targetRep = (currentDetailTicker && savedReports.find(r => r.ticker === currentDetailTicker)) || savedReports[0];
-        if (targetRep && targetRep.ticker !== 'GENERAL') {
-          banner.classList.remove('hidden');
-          banner.innerHTML = `
-            <span class="text-emerald-200 font-bold truncate">📄 [${targetRep.stockName}] 연결 리포트 타점 감지됨</span>
-            <button type="button" onclick="syncReportLevelsToAlerts('${targetRep.ticker}', '${targetRep.id}')" class="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black shrink-0">🔔 리포트 전 타점 딸깍 등록</button>
-          `;
+      const evaluated = savedAlerts.map(a => ({ alert: a, ev: evaluateAlertProximity(a) }));
+      const activeHomeList = evaluated.filter(x => x.ev.state === 'HIT' || x.ev.state === 'NEAR');
+
+      if (box) {
+        if (activeHomeList.length) {
+          box.innerHTML = activeHomeList.map(x => buildAlertCardHtml(x.alert, x.ev, true)).join('');
         } else {
-          banner.classList.add('hidden');
+          const waitInfo = savedAlerts.length > 0
+            ? ` (설정된 대기 알람 <strong class="text-slate-200">${savedAlerts.length}건</strong>은 우측 [+ 알람 관리]에서 확인)`
+            : '';
+          box.innerHTML = `<div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 text-xs text-slate-400">현재 타점에 도달하거나 근접(±3% 이내)한 알람이 없습니다.${waitInfo}</div>`;
         }
       }
-      renderHomeAlerts();
-    }
 
-    function closeAlertModal() {
-      document.getElementById('alert-modal')?.classList.add('hidden');
-    }
-
-    function openQuickAlertForCurrent() {
-      openAlertModal();
-      if (currentDetailTicker) {
-        document.getElementById('al-ticker').value = currentDetailTicker;
+      if (mBox) {
+        mBox.innerHTML = evaluated.length
+          ? evaluated.map(x => buildAlertCardHtml(x.alert, x.ev, false)).join('')
+          : `<div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 text-xs text-slate-400">등록된 주가·리포트 타점 알람이 없습니다.</div>`;
       }
     }
 
@@ -4677,8 +4997,42 @@
       }
       if (changed) {
         localStorage.setItem('sutock_alerts_v22', JSON.stringify(savedAlerts));
-        renderHomeAlerts();
       }
+      renderHomeAlerts();
+    }
+
+    function openAlertModal(prefillTicker = '') {
+      const modal = document.getElementById('alert-modal');
+      if (!modal) return;
+      const tkInp = document.getElementById('al-ticker');
+      if (tkInp && prefillTicker) tkInp.value = prefillTicker;
+
+      const banner = document.getElementById('modal-report-sync-banner');
+      if (banner) {
+        const targetTk = (prefillTicker || currentDetailTicker || '').toUpperCase();
+        const linkedRep = (targetTk && savedReports.find(r => r.ticker === targetTk))
+          || savedReports.find(r => r.ticker && r.ticker !== 'GENERAL');
+        if (linkedRep) {
+          banner.classList.remove('hidden');
+          banner.innerHTML = `
+            <span class="text-emerald-200 font-bold">📄 [${linkedRep.stockName} (${linkedRep.ticker})] 저장 리포트 타점을 한 번에 등록할 수 있습니다.</span>
+            <button type="button" onclick="syncReportLevelsToAlerts('${linkedRep.ticker}', '${linkedRep.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold shrink-0">🔔 리포트 타점 일괄등록</button>
+          `;
+        } else {
+          banner.classList.add('hidden');
+        }
+      }
+
+      renderHomeAlerts();
+      modal.classList.remove('hidden');
+    }
+
+    function closeAlertModal() {
+      document.getElementById('alert-modal')?.classList.add('hidden');
+    }
+
+    function openQuickAlertForCurrent() {
+      openAlertModal(currentDetailTicker || '');
     }
 
     function openSyncModal() {
@@ -4914,6 +5268,7 @@
       bindChartEvents();
       bindReportClipboardCatchers();
       restoreReportsFromIdbIfNeeded();
+      restoreLiveTargetsCache();
       renderSignalToggles();
       renderScreenerFilters();
       renderAllViews();

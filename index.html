@@ -390,6 +390,9 @@
             </div>
           </div>
 
+          <!-- Report Levels Granular Controls & Conservative/Progressive Presets (shown when 📋 리포트타점 is checked) -->
+          <div id="report-levels-subbar" class="hidden p-2.5 rounded-xl bg-slate-950/95 border border-emerald-500/35 flex items-center justify-between flex-wrap gap-2 text-[11px]"></div>
+
           <!-- Main Candle Canvas Container -->
           <div class="relative rounded-xl bg-[#060a12] border border-slate-800/90 overflow-hidden">
             <canvas id="main-candle-canvas" class="chart-canvas" style="height: 340px;"></canvas>
@@ -641,6 +644,8 @@
         <button type="button" onclick="closeAlertModal()" class="text-slate-400 hover:text-white text-sm font-bold">✕</button>
       </div>
 
+      <div id="modal-report-sync-banner" class="hidden p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/40 flex items-center justify-between flex-wrap gap-2 text-xs"></div>
+
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
         <input id="al-ticker" type="text" placeholder="티커/종목명 (예: NVDA)" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white" />
         <select id="al-type" class="px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-bold text-white">
@@ -774,6 +779,8 @@
     let isReportHtmlMode = false;
     let reportShowRawHtml = false;
     let showReportChartLevels = JSON.parse(localStorage.getItem('sutock_show_rep_levels_v22') ?? 'true');
+    let reportLevelPreset = localStorage.getItem('sutock_rep_preset_v22') || 'ALL';
+    let reportLevelVisibility = JSON.parse(localStorage.getItem('sutock_rep_vis_v22') || '{"target":true,"res2":true,"res1":true,"entry1":true,"entry2":true,"stop":true}');
 
     let watchlist = JSON.parse(localStorage.getItem('sutock_watchlist_v22') || '["NVDA","AAPL","MSFT","005930.KS","000660.KS"]');
     let savedAlerts = JSON.parse(localStorage.getItem('sutock_alerts_v22') || '[]');
@@ -2558,6 +2565,7 @@
             </div>
             <div class="flex items-center gap-1.5">
               ${existsInDb ? `<button type="button" onclick="openStockDetail('${r.ticker}')" class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-extrabold">📈 차트 보기</button>` : ''}
+              ${r.ticker !== 'GENERAL' ? `<button type="button" onclick="syncReportLevelsToAlerts('${r.ticker}', '${r.id}')" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-[11px] font-extrabold">🔔 알람 일괄연동</button>` : ''}
               <button type="button" onclick="deleteSavedReport('${r.id}')" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-rose-300 text-[11px] font-bold">삭제</button>
             </div>
           </div>
@@ -3156,9 +3164,161 @@
       showToast('현재 종목의 차트 작도가 모두 삭제되었습니다.');
     }
 
+    const REPORT_LEVEL_DEFS = [
+      { key: 'target', label: '🎯 목표가', color: '#34d399', borderCls: 'border-emerald-500/50 text-emerald-300' },
+      { key: 'res2', label: '🔺 2차저항', color: '#fb923c', borderCls: 'border-orange-500/50 text-orange-300' },
+      { key: 'res1', label: '🔺 1차저항', color: '#fbbf24', borderCls: 'border-amber-500/50 text-amber-300' },
+      { key: 'entry1', label: '🟢 1차매수', color: '#22d3ee', borderCls: 'border-cyan-500/50 text-cyan-300' },
+      { key: 'entry2', label: '🟢 2차매수', color: '#38bdf8', borderCls: 'border-sky-500/50 text-sky-300' },
+      { key: 'stop', label: '🛡️ 손절가', color: '#f43f5e', borderCls: 'border-rose-500/50 text-rose-300' }
+    ];
+
+    function getReportLevelPricesMap(rep, market) {
+      if (!rep) return {};
+      const lv = rep.chartLevels || {};
+      return {
+        target: lv.targetPrice || rep.targetPrice || null,
+        res2: lv.resistance2 || null,
+        res1: lv.resistance1 || null,
+        entry1: lv.entry1 || null,
+        entry2: lv.entry2 || null,
+        stop: lv.stopLoss || rep.stopPrice || null,
+        market: rep.market || market || 'US'
+      };
+    }
+
+    function setReportLevelPreset(preset) {
+      reportLevelPreset = preset;
+      if (preset === 'CONSERVATIVE') {
+        // 보수적: 2차매수·1차매수·손절가·1차저항 중심 (방어·저점 분할매수)
+        reportLevelVisibility = { target: false, res2: false, res1: true, entry1: true, entry2: true, stop: true };
+      } else if (preset === 'PROGRESSIVE') {
+        // 진보적: 1차매수·1차저항·2차저항·목표가 중심 (돌파·목표수익 추구)
+        reportLevelVisibility = { target: true, res2: true, res1: true, entry1: true, entry2: false, stop: false };
+      } else {
+        reportLevelPreset = 'ALL';
+        reportLevelVisibility = { target: true, res2: true, res1: true, entry1: true, entry2: true, stop: true };
+      }
+      localStorage.setItem('sutock_rep_preset_v22', reportLevelPreset);
+      localStorage.setItem('sutock_rep_vis_v22', JSON.stringify(reportLevelVisibility));
+      renderReportLevelsSubbar();
+      renderCharts();
+      const labelMap = { CONSERVATIVE: '🛡️ 보수적 (저점매수·손절방어)', PROGRESSIVE: '🚀 진보적 (돌파·목표가)', ALL: '📋 전체 타점' };
+      showToast(`${labelMap[reportLevelPreset]} 세트가 적용되었습니다.`);
+    }
+
+    function toggleSingleReportLevel(key) {
+      reportLevelVisibility[key] = !reportLevelVisibility[key];
+      reportLevelPreset = 'CUSTOM';
+      localStorage.setItem('sutock_rep_preset_v22', reportLevelPreset);
+      localStorage.setItem('sutock_rep_vis_v22', JSON.stringify(reportLevelVisibility));
+      renderReportLevelsSubbar();
+      renderCharts();
+    }
+
+    function renderReportLevelsSubbar() {
+      const bar = document.getElementById('report-levels-subbar');
+      if (!bar) return;
+      const s = stocksMap[currentDetailTicker];
+      if (!showReportChartLevels || !s) {
+        bar.classList.add('hidden');
+        return;
+      }
+      bar.classList.remove('hidden');
+      const linkedRep = savedReports.find(r => r.ticker === s.ticker);
+      if (!linkedRep) {
+        bar.innerHTML = `<div class="flex items-center justify-between w-full gap-2">
+          <span class="text-slate-400 font-bold">📄 현재 종목(${s.name})에 저장된 리포트가 없습니다. [리포트] 탭에서 등록하면 타점선이 자동 표시됩니다.</span>
+          <button type="button" onclick="switchTab('REPORTS')" class="px-2.5 py-1 rounded-lg bg-blue-600/25 border border-blue-500/40 text-blue-300 font-extrabold shrink-0">+ 리포트 등록</button>
+        </div>`;
+        return;
+      }
+
+      const pMap = getReportLevelPricesMap(linkedRep, s.market);
+      const presetBtns = [
+        { id: 'ALL', label: '📋 전체' },
+        { id: 'CONSERVATIVE', label: '🛡️ 보수적' },
+        { id: 'PROGRESSIVE', label: '🚀 진보적' }
+      ].map(p => {
+        const active = reportLevelPreset === p.id;
+        return `<button type="button" onclick="setReportLevelPreset('${p.id}')" class="px-2 py-1 rounded-lg font-extrabold transition ${active ? 'bg-emerald-600 text-white shadow' : 'bg-slate-900 border border-slate-800 text-slate-300 hover:text-white'}">${p.label}</button>`;
+      }).join('');
+
+      const lineBtns = REPORT_LEVEL_DEFS.map(def => {
+        const val = pMap[def.key];
+        const hasVal = val != null && val > 0;
+        const on = !!reportLevelVisibility[def.key];
+        const priceTxt = hasVal ? ` ${formatStockPrice(val, pMap.market)}` : ' (없음)';
+        return `<button type="button" onclick="toggleSingleReportLevel('${def.key}')" class="px-2 py-1 rounded-lg border font-extrabold transition ${on && hasVal ? `bg-slate-900 ${def.borderCls}` : 'bg-slate-950 border-slate-800/80 text-slate-500 line-through'}">${on && hasVal ? '✓ ' : ''}${def.label}${priceTxt}</button>`;
+      }).join('');
+
+      bar.innerHTML = `
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="text-slate-400 font-extrabold mr-0.5">세트:</span>
+          ${presetBtns}
+          <span class="text-slate-700 mx-0.5">|</span>
+          ${lineBtns}
+        </div>
+        <button type="button" onclick="syncReportLevelsToAlerts('${s.ticker}', '${linkedRep.id}')" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-300 font-extrabold shrink-0">🔔 리포트 타점 일괄 알람등록</button>
+      `;
+    }
+
+    function syncReportLevelsToAlerts(ticker, reportId = '') {
+      const rep = (reportId && savedReports.find(r => r.id === reportId))
+        || savedReports.find(r => r.ticker === ticker);
+      if (!rep) {
+        showToast('연결된 리포트가 없어 알람을 등록할 수 없습니다.');
+        return;
+      }
+      const s = stocksMap[rep.ticker];
+      const pMap = getReportLevelPricesMap(rep, s?.market || rep.market);
+      const candidates = [
+        { price: pMap.target, type: 'TARGET', label: '목표주가' },
+        { price: pMap.res2, type: 'TARGET', label: '2차 저항선' },
+        { price: pMap.res1, type: 'TARGET', label: '1차 저항선' },
+        { price: pMap.entry1, type: 'STOP', label: '1차 분할매수 타점' },
+        { price: pMap.entry2, type: 'STOP', label: '2차 분할매수 타점' },
+        { price: pMap.stop, type: 'STOP', label: '손절·지지선' }
+      ].filter(x => x.price != null && x.price > 0);
+
+      if (!candidates.length) {
+        showToast('리포트에 등록 가능한 가격 타점이 없습니다.');
+        return;
+      }
+
+      let addedCount = 0;
+      for (const c of candidates) {
+        const memoStr = `[리포트:${rep.broker}] ${c.label}`;
+        const exists = savedAlerts.some(a => a.ticker === rep.ticker && a.type === c.type && Math.abs(Number(a.price) - Number(c.price)) < 0.0001);
+        if (!exists) {
+          savedAlerts.unshift({
+            id: 'al_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            ticker: rep.ticker,
+            type: c.type,
+            price: c.price,
+            memo: memoStr,
+            triggered: false
+          });
+          addedCount++;
+        }
+      }
+
+      localStorage.setItem('sutock_alerts_v22', JSON.stringify(savedAlerts));
+      updateBadges();
+      renderHomeAlerts();
+      checkAllPriceAlerts();
+
+      if (addedCount > 0) {
+        showToast(`🔔 [${rep.stockName}] 리포트 타점 ${addedCount}개가 알람에 일괄 등록되었습니다!`);
+      } else {
+        showToast(`✅ [${rep.stockName}] 리포트의 모든 타점(${candidates.length}개)이 이미 알람에 등록되어 있습니다.`);
+      }
+    }
+
     function toggleReportLevelsFromToolbar(checked) {
       showReportChartLevels = !!checked;
       localStorage.setItem('sutock_show_rep_levels_v22', JSON.stringify(showReportChartLevels));
+      renderReportLevelsSubbar();
       renderCharts();
       if (currentDetailTicker && stocksMap[currentDetailTicker]) {
         renderStockNewsAndReports(stocksMap[currentDetailTicker]);
@@ -3170,6 +3330,7 @@
       const s = stocksMap[currentDetailTicker];
       const canvas = document.getElementById('main-candle-canvas');
       if (!s || !canvas) return;
+      renderReportLevelsSubbar();
       const cs = getActiveChartCandles();
       if (!cs.length) return;
 
@@ -3240,12 +3401,12 @@
         const rlv = linkedRep.chartLevels || {};
         const tVal = rlv.targetPrice || linkedRep.targetPrice;
         const sVal = rlv.stopLoss || linkedRep.stopPrice;
-        if (tVal > 0) reportHorizontalLines.push({ label: '🎯 리포트목표', price: tVal, color: '#34d399', dash: [6, 3] });
-        if (rlv.resistance2 > 0) reportHorizontalLines.push({ label: '🔺 2차저항', price: rlv.resistance2, color: '#fb923c', dash: [4, 4] });
-        if (rlv.resistance1 > 0) reportHorizontalLines.push({ label: '🔺 1차저항', price: rlv.resistance1, color: '#fbbf24', dash: [4, 4] });
-        if (rlv.entry1 > 0) reportHorizontalLines.push({ label: '🟢 1차매수', price: rlv.entry1, color: '#22d3ee', dash: [5, 3] });
-        if (rlv.entry2 > 0) reportHorizontalLines.push({ label: '🟢 2차매수', price: rlv.entry2, color: '#38bdf8', dash: [5, 3] });
-        if (sVal > 0) reportHorizontalLines.push({ label: '🛡️ 손절가', price: sVal, color: '#f43f5e', dash: [6, 3] });
+        if (reportLevelVisibility.target && tVal > 0) reportHorizontalLines.push({ label: '🎯 리포트목표', price: tVal, color: '#34d399', dash: [6, 3] });
+        if (reportLevelVisibility.res2 && rlv.resistance2 > 0) reportHorizontalLines.push({ label: '🔺 2차저항', price: rlv.resistance2, color: '#fb923c', dash: [4, 4] });
+        if (reportLevelVisibility.res1 && rlv.resistance1 > 0) reportHorizontalLines.push({ label: '🔺 1차저항', price: rlv.resistance1, color: '#fbbf24', dash: [4, 4] });
+        if (reportLevelVisibility.entry1 && rlv.entry1 > 0) reportHorizontalLines.push({ label: '🟢 1차매수', price: rlv.entry1, color: '#22d3ee', dash: [5, 3] });
+        if (reportLevelVisibility.entry2 && rlv.entry2 > 0) reportHorizontalLines.push({ label: '🟢 2차매수', price: rlv.entry2, color: '#38bdf8', dash: [5, 3] });
+        if (reportLevelVisibility.stop && sVal > 0) reportHorizontalLines.push({ label: '🛡️ 손절가', price: sVal, color: '#f43f5e', dash: [6, 3] });
         for (const rl of reportHorizontalLines) {
           if (rl.price < minP) minP = rl.price;
           if (rl.price > maxP) maxP = rl.price;
@@ -4273,7 +4434,8 @@
         <div class="p-3.5 rounded-xl bg-indigo-950/35 border border-indigo-500/40 space-y-2 text-xs">
           <div class="flex items-center justify-between flex-wrap gap-2">
             <span class="font-extrabold text-indigo-300">📄 [연결 리포트] ${r.broker} · ${r.rating}</span>
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button type="button" onclick="syncReportLevelsToAlerts('${s.ticker}', '${r.id}')" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-[11px] font-extrabold">🔔 타점 일괄 알람등록</button>
               <button type="button" onclick="toggleReportLevelsFromToolbar(!showReportChartLevels)" class="px-2.5 py-1 rounded-lg ${showReportChartLevels ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'} text-[11px] font-extrabold">${showReportChartLevels ? '📋 차트 타점 ON' : '📋 차트 타점 OFF'}</button>
               <span class="text-[11px] text-slate-400">${r.date}</span>
             </div>
@@ -4327,6 +4489,19 @@
 
     function openAlertModal() {
       document.getElementById('alert-modal')?.classList.remove('hidden');
+      const banner = document.getElementById('modal-report-sync-banner');
+      if (banner) {
+        const targetRep = (currentDetailTicker && savedReports.find(r => r.ticker === currentDetailTicker)) || savedReports[0];
+        if (targetRep && targetRep.ticker !== 'GENERAL') {
+          banner.classList.remove('hidden');
+          banner.innerHTML = `
+            <span class="text-emerald-200 font-bold truncate">📄 [${targetRep.stockName}] 연결 리포트 타점 감지됨</span>
+            <button type="button" onclick="syncReportLevelsToAlerts('${targetRep.ticker}', '${targetRep.id}')" class="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black shrink-0">🔔 리포트 전 타점 딸깍 등록</button>
+          `;
+        } else {
+          banner.classList.add('hidden');
+        }
+      }
       renderHomeAlerts();
     }
 

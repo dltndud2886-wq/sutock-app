@@ -379,6 +379,7 @@
               <label class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer font-bold text-pink-300"><input type="checkbox" id="ma-200" checked onchange="renderCharts()" /> 200선</label>
               <label class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 cursor-pointer font-bold text-cyan-300"><input type="checkbox" id="ma-10m" onchange="renderCharts()" /> 10월봉</label>
               <label class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-950 border border-amber-500/40 cursor-pointer font-bold text-amber-300"><input type="checkbox" id="chk-target-proj" checked onchange="renderCharts()" /> 🎯 목표가연장</label>
+              <label class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-950 border border-emerald-500/40 cursor-pointer font-bold text-emerald-300"><input type="checkbox" id="chk-report-levels" checked onchange="toggleReportLevelsFromToolbar(this.checked)" /> 📋 리포트타점</label>
             </div>
 
             <div class="flex items-center gap-1.5 flex-wrap">
@@ -772,6 +773,7 @@
     let currentReportRawHtml = '';
     let isReportHtmlMode = false;
     let reportShowRawHtml = false;
+    let showReportChartLevels = JSON.parse(localStorage.getItem('sutock_show_rep_levels_v22') ?? 'true');
 
     let watchlist = JSON.parse(localStorage.getItem('sutock_watchlist_v22') || '["NVDA","AAPL","MSFT","005930.KS","000660.KS"]');
     let savedAlerts = JSON.parse(localStorage.getItem('sutock_alerts_v22') || '[]');
@@ -2053,33 +2055,78 @@
     }
 
     function detectTickerFromText(text) {
-      const clean = String(text || '').toUpperCase();
-      const exchMatch = clean.match(/(?:NASDAQ|NYSE|AMEX|KRX|KOSPI|KOSDAQ)\s*:\s*([A-Z]{1,5}|\d{6})/);
-      if (exchMatch) {
-        const code = exchMatch[1];
-        if (stocksMap[code]) return code;
-        if (stocksMap[`${code}.KS`]) return `${code}.KS`;
-        if (stocksMap[`${code}.KQ`]) return `${code}.KQ`;
+      const raw = String(text || '');
+      const headerChunk = raw.slice(0, 450);
+      const headerUpper = headerChunk.toUpperCase();
+      const fullUpper = raw.toUpperCase();
+
+      const resolveCode = rawCode => {
+        const code = String(rawCode || '').toUpperCase().trim();
+        if (!code) return '';
+        if (/^\d{6}$/.test(code)) {
+          if (stocksMap[`${code}.KQ`]) return `${code}.KQ`;
+          return `${code}.KS`;
+        }
+        return code;
+      };
+
+      // 1. Highest priority: explicit Exchange:Ticker in header or body (e.g., NASDAQ: NVDA, KRX: 005930)
+      const exchHeader = headerUpper.match(/(?:NASDAQ|NYSE|AMEX|KRX|KOSPI|KOSDAQ)\s*:\s*([A-Z]{1,5}|\d{6})\b/);
+      if (exchHeader) return resolveCode(exchHeader[1]);
+
+      const exchFull = fullUpper.match(/(?:NASDAQ|NYSE|AMEX|KRX|KOSPI|KOSDAQ)\s*:\s*([A-Z]{1,5}|\d{6})\b/);
+      if (exchFull) return resolveCode(exchFull[1]);
+
+      // 2. Parenthesized ticker in the title/header area (e.g., 엔비디아 (NVDA), 삼성전자 (005930))
+      const parenHeader = headerUpper.match(/\(([A-Z]{2,5}|\d{6})\)/);
+      if (parenHeader) {
+        const cand = parenHeader[1];
+        if (!['CORP', 'INC', 'LTD', 'PLC', 'ETF', 'ADR', 'KST', 'EST', 'UTC', 'YOY', 'QOQ', 'TTM', 'DCF', 'RIM', 'GPM', 'VIX', 'SEC', 'DOJ', 'SBC', 'HBM', 'GPU', 'CPU', 'AI'].includes(cand)) {
+          return resolveCode(cand);
+        }
       }
-      const parenMatch = clean.match(/\(([A-Z]{1,5}|\d{6})\)/);
-      if (parenMatch) {
-        const code = parenMatch[1];
-        if (stocksMap[code]) return code;
-        if (stocksMap[`${code}.KS`]) return `${code}.KS`;
-        if (stocksMap[`${code}.KQ`]) return `${code}.KQ`;
+
+      // 3. Core well-known stock names matched strictly in the title/header area FIRST (prevents competitor mentions in body from hijacking)
+      const CORE_ALIASES = [
+        ['엔비디아', 'NVDA'], ['NVIDIA', 'NVDA'],
+        ['애플', 'AAPL'], ['APPLE', 'AAPL'],
+        ['마이크로소프트', 'MSFT'], ['MICROSOFT', 'MSFT'],
+        ['알파벳', 'GOOGL'], ['구글', 'GOOGL'], ['ALPHABET', 'GOOGL'],
+        ['아마존', 'AMZN'], ['AMAZON', 'AMZN'],
+        ['메타', 'META'], ['META PLATFORMS', 'META'],
+        ['테슬라', 'TSLA'], ['TESLA', 'TSLA'],
+        ['브로드컴', 'AVGO'], ['BROADCOM', 'AVGO'],
+        ['마이크론', 'MU'], ['MICRON', 'MU'],
+        ['AMD', 'AMD'], ['팔란티어', 'PLTR'], ['PALANTIR', 'PLTR'],
+        ['삼성전자', '005930.KS'], ['SK하이닉스', '000660.KS'],
+        ['현대차', '005380.KS'], ['기아', '000270.KS'],
+        ['NAVER', '035420.KS'], ['네이버', '035420.KS'],
+        ['카카오', '035720.KS'], ['셀트리온', '068270.KS'],
+        ['한화에어로스페이스', '012450.KS'], ['두산에너빌리티', '034020.KS'],
+        ['알테오젠', '196170.KQ'], ['에코프로비엠', '247540.KQ']
+      ];
+      for (const [alias, tk] of CORE_ALIASES) {
+        if (headerUpper.includes(alias.toUpperCase())) return tk;
+      }
+
+      // 4. Loaded stocksMap names in header first, then full text
+      for (const [tk, s] of Object.entries(stocksMap)) {
+        if (s.name && s.name.length >= 2 && headerChunk.includes(s.name)) return tk;
       }
       for (const [tk, s] of Object.entries(stocksMap)) {
-        if (s.name && s.name.length >= 2 && text.includes(s.name)) return tk;
+        if (s.name && s.name.length >= 2 && raw.includes(s.name)) return tk;
       }
-      const tokens = clean.match(/\b[A-Z]{2,5}\b/g) || [];
+
+      // 5. Fallback standalone ticker token in header
+      const tokens = headerUpper.match(/\b[A-Z]{2,5}\b/g) || [];
       for (const tok of tokens) {
-        if (['PER', 'PBR', 'ROE', 'EPS', 'FCF', 'AI', 'IT', 'PC', 'USD', 'KRW', 'BUY', 'SELL', 'HOLD', 'HTML', 'BODY', 'DIV', 'HEAD', 'META', 'SPAN', 'FONT', 'TTM', 'DCF', 'RIM', 'GPM', 'VIX', 'SEC', 'DOJ'].includes(tok)) continue;
+        if (['PER', 'PBR', 'ROE', 'EPS', 'FCF', 'AI', 'IT', 'PC', 'USD', 'KRW', 'BUY', 'SELL', 'HOLD', 'HTML', 'BODY', 'DIV', 'HEAD', 'META', 'SPAN', 'FONT', 'TTM', 'DCF', 'RIM', 'GPM', 'VIX', 'SEC', 'DOJ', 'KST', 'CORP', 'INC'].includes(tok)) continue;
         if (stocksMap[tok]) return tok;
       }
       return '';
     }
 
-    function parsePriceExpression(snippet) {
+    function parsePriceExpression(snippet, preferUsd = false) {
       if (!snippet) return null;
       const mMan = snippet.match(/([\d,.]+)\s*만\s*원?/);
       if (mMan) return parseFloat(mMan[1].replace(/,/g, '')) * 10000;
@@ -2087,12 +2134,14 @@
       if (mCheon) return parseFloat(mCheon[1].replace(/,/g, '')) * 1000;
       const mUsd = snippet.match(/\$\s*([\d,.]+)/);
       if (mUsd) return parseFloat(mUsd[1].replace(/,/g, ''));
-      const mKrw = snippet.match(/([\d,]{4,})\s*원?/);
+      const mKrw = snippet.match(/([\d,]{3,})\s*원/);
       if (mKrw) return parseFloat(mKrw[1].replace(/,/g, ''));
-      const mNum = snippet.match(/([\d,.]+)/);
-      if (mNum) {
-        const v = parseFloat(mNum[1].replace(/,/g, ''));
-        if (v > 0 && (v < 2015 || v > 2035)) return v;
+      if (!preferUsd) {
+        const mNum = snippet.match(/(?<![.\d])([\d,]{2,}(?:\.\d+)?)(?![xX배%M년])/);
+        if (mNum) {
+          const v = parseFloat(mNum[1].replace(/,/g, ''));
+          if (v >= 10 && (v < 2015 || v > 2035)) return v;
+        }
       }
       return null;
     }
@@ -2103,9 +2152,9 @@
 
       if (payload) {
         const rawTk = (manualTicker.trim() || payload.ticker || '').toUpperCase();
-        const ticker = stocksMap[rawTk] ? rawTk : (detectTickerFromText(`${rawTk} ${payload.name || ''} ${cleanText}`) || rawTk);
+        const ticker = rawTk || detectTickerFromText(`${payload.name || ''} ${cleanText}`);
         const stockObj = stocksMap[ticker];
-        const market = stockObj ? stockObj.market : (ticker.endsWith('.KS') || ticker.endsWith('.KQ') ? 'KR' : 'US');
+        const market = stockObj ? stockObj.market : ((ticker.endsWith('.KS') || ticker.endsWith('.KQ')) ? 'KR' : 'US');
         const lv = payload.chartLevels || {};
         const fv = payload.fairValue || {};
         const sc = payload.scenarios || {};
@@ -2136,7 +2185,8 @@
 
       const ticker = manualTicker.trim().toUpperCase() || detectTickerFromText(cleanText);
       const stockObj = stocksMap[ticker];
-      const market = stockObj ? stockObj.market : (ticker.endsWith('.KS') || ticker.endsWith('.KQ') ? 'KR' : 'US');
+      const market = stockObj ? stockObj.market : ((ticker.endsWith('.KS') || ticker.endsWith('.KQ')) ? 'KR' : 'US');
+      const isUsd = market === 'US';
 
       let broker = manualBroker.trim();
       if (!broker) {
@@ -2146,30 +2196,72 @@
         else if (/기관투자자급 심층 분석|Final Institutional Verdict/i.test(cleanText)) broker = '기관 심층 대시보드';
       }
 
+      // Rating detection prioritizing header/verdict section (avoids matching "내부자 매도" in body)
+      const verdictZone = cleanText.slice(0, 1200) + '\n' + (cleanText.match(/(?:Final Institutional Verdict|투자의견|기관투자자 핵심 판결)[^\n]{0,120}/i)?.[0] || '');
       let rating = '중립 / 분석';
       const scoreMatch = cleanText.match(/(\d{1,3})\s*\/\s*100\s*점?/);
-      if (/(강력\s*매수|Strong\s*Buy|적극\s*매수)/i.test(cleanText)) rating = '적극 매수 (Strong Buy)';
-      else if (/(매수\s*\(조건부[^)]+\)|투자의견\s*[:|]?\s*매수|매수\s*\(?유지\)?|매수\s*추천|\bBuy\b|Outperform|Overweight)/i.test(cleanText)) {
-        const condM = cleanText.match(/(매수\s*\([^)]+\))/);
+      if (/(강력\s*매수|Strong\s*Buy|적극\s*매수)/i.test(verdictZone)) rating = '적극 매수 (Strong Buy)';
+      else if (/(매수\s*\(조건부[^)]+\)|투자의견\s*[:|]?\s*매수|매수\s*\(?유지\)?|매수\s*추천|\bBuy\b|Outperform|Overweight)/i.test(verdictZone)) {
+        const condM = verdictZone.match(/(매수\s*\([^)]+\))/);
         rating = condM ? condM[1] : '매수 (Buy)';
-      } else if (/(매도|비중축소|\bSell\b|Underperform|Underweight)/i.test(cleanText)) rating = '매도 / 비중축소';
-      else if (/(중립|보유|\bHold\b|Neutral|Marketperform)/i.test(cleanText)) rating = '중립 (Hold)';
+      } else if (/(투자의견\s*[:|]?\s*매도|비중축소|\bSell\b|Underperform|Underweight)/i.test(verdictZone)) rating = '매도 / 비중축소';
+      else if (/(중립|보유|\bHold\b|Neutral|Marketperform)/i.test(verdictZone)) rating = '중립 (Hold)';
       if (scoreMatch && !rating.includes('/100')) rating += ` · ${scoreMatch[1]}/100점`;
 
+      // Target price: skip "목표가 분산도 2.59x", require actual currency price
       let targetPrice = null;
-      const tSnippet = cleanText.match(/(?:목표주가|목표가|적정주가|핵심 적정가치 범위|Base\s*시나리오|당사\s*Base|Target\s*Price|TP)[^\n;]{0,45}/i);
-      if (tSnippet) targetPrice = parsePriceExpression(tSnippet[0]);
+      const targetPatterns = [
+        /(?:Base\s*시나리오|당사\s*Base|Base)\s*[:$]?\s*(\$[\d,.]+|[\d,.]+\s*만\s*원?|[\d,]{3,}\s*원)/i,
+        /(?:목표주가|목표가|적정주가|Target\s*Price|TP)(?!\s*분산도|\s*투자기간|\s*비중)[^\n;]{0,40}?(\$[\d,.]+|[\d,.]+\s*만\s*원?|[\d,.]+\s*천\s*원?|[\d,]{3,}\s*원)/i
+      ];
+      for (const pat of targetPatterns) {
+        const m = cleanText.match(pat);
+        if (m) {
+          const val = parsePriceExpression(m[1] || m[0], isUsd);
+          if (val && val > 0) { targetPrice = val; break; }
+        }
+      }
 
+      // Stop-loss price
       let stopPrice = null;
-      const sSnippet = cleanText.match(/(?:손절가|손절선|Bear\s*Downside|Bear\s*시나리오|하단\s*지지|Stop\s*Loss)[^\n;]{0,45}/i);
-      if (sSnippet) stopPrice = parsePriceExpression(sSnippet[0]);
+      const stopPatterns = [
+        /(?:Bear\s*Downside|Bear\s*시나리오|Bear\s*하단|손절가|손절선|Stop\s*Loss)[^\n;]{0,45}?(\$[\d,.]+|[\d,.]+\s*만\s*원?|[\d,.]+\s*천\s*원?|[\d,]{3,}\s*원)/i
+      ];
+      for (const pat of stopPatterns) {
+        const m = cleanText.match(pat);
+        if (m) {
+          const val = parsePriceExpression(m[1] || m[0], isUsd);
+          if (val && val > 0) { stopPrice = val; break; }
+        }
+      }
 
-      const entrySnippet = cleanText.match(/(?:핵심 지지|1차 타점|1차\s*\(\d+%\))[^\n;]{0,45}/i);
-      const entry1 = entrySnippet ? parsePriceExpression(entrySnippet[0]) : null;
+      // Entry 1 / Entry 2 & Resistance 1 / Resistance 2
+      const e1Match = cleanText.match(/(?:1차\s*\(\d+%\)|핵심\s*지지\s*·\s*1차\s*타점|1차\s*매수)[^\n;]{0,45}?(\$[\d,.]+|[\d,.]+\s*만\s*원?|[\d,]{3,}\s*원)/i);
+      const e2Match = cleanText.match(/(?:2차\s*\(\d+[^)]*\)|2차\s*지지|2차\s*매수)[^\n;]{0,55}?(\$[\d,.]+|[\d,.]+\s*만\s*원?|[\d,]{3,}\s*원)/i);
+      const r1Match = cleanText.match(/(?:1차\s*저항[^\n;]{0,40}?)(\$[\d,.]+|[\d,.]+\s*만\s*원?|[\d,]{3,}\s*원)/i);
+      const r2Match = cleanText.match(/(?:200일선[^\n;]{0,30}?)(\$[\d,.]+|[\d,.]+\s*만\s*원?|[\d,]{3,}\s*원)/i);
+
+      const entry1 = e1Match ? parsePriceExpression(e1Match[1], isUsd) : null;
+      const entry2 = e2Match ? parsePriceExpression(e2Match[1], isUsd) : null;
+      const resistance1 = r1Match ? parsePriceExpression(r1Match[1], isUsd) : null;
+      const resistance2 = r2Match ? parsePriceExpression(r2Match[1], isUsd) : null;
+
+      const hasAnyLevel = Boolean(targetPrice || stopPrice || entry1 || entry2 || resistance1 || resistance2);
+      const chartLevels = hasAnyLevel ? {
+        targetPrice,
+        entry1,
+        entry2,
+        resistance1,
+        resistance2,
+        stopLoss: stopPrice
+      } : null;
+
+      // Thesis Breakers extraction
+      const tbMatches = Array.from(cleanText.matchAll(/TB\s*#\d+[^\n]+/g)).map(x => x[0].trim()).slice(0, 5);
 
       const verdictMatch = cleanText.match(/기관투자자 핵심 판결\s*:\s*([^\n]+)/);
       const lines = cleanText.split('\n').map(x => x.trim()).filter(Boolean);
-      const summary = verdictMatch ? verdictMatch[1].slice(0, 260) : lines.slice(0, 3).join(' · ').slice(0, 240);
+      const summary = verdictMatch ? verdictMatch[1].slice(0, 280) : lines.slice(0, 3).join(' · ').slice(0, 240);
 
       return {
         ticker,
@@ -2179,7 +2271,8 @@
         rating,
         targetPrice,
         stopPrice,
-        chartLevels: entry1 ? { targetPrice, entry1, stopLoss: stopPrice } : null,
+        chartLevels,
+        thesisBreakers: tbMatches,
         summary,
         cleanText,
         fromPayload: false
@@ -2470,7 +2563,10 @@
           </div>
           <div class="flex items-center gap-3 text-xs flex-wrap">
             ${r.targetPrice ? `<span class="text-emerald-400 font-extrabold">🎯 목표가: ${formatStockPrice(r.targetPrice, r.market)}</span>` : ''}
-            ${r.stopPrice ? `<span class="text-rose-400 font-extrabold">🛡️ 손절·지지: ${formatStockPrice(r.stopPrice, r.market)}</span>` : ''}
+            ${r.chartLevels?.entry1 ? `<span class="text-cyan-300 font-extrabold">🟢 1차매수: ${formatStockPrice(r.chartLevels.entry1, r.market)}</span>` : ''}
+            ${r.chartLevels?.entry2 ? `<span class="text-cyan-300 font-bold">2차매수: ${formatStockPrice(r.chartLevels.entry2, r.market)}</span>` : ''}
+            ${r.chartLevels?.resistance1 ? `<span class="text-amber-300 font-bold">🔺 1차저항: ${formatStockPrice(r.chartLevels.resistance1, r.market)}</span>` : ''}
+            ${r.stopPrice ? `<span class="text-rose-400 font-extrabold">🛡️ 손절가: ${formatStockPrice(r.stopPrice, r.market)}</span>` : ''}
           </div>
           ${r.summary ? `<p class="text-xs text-slate-300 leading-relaxed bg-slate-950/80 p-2.5 rounded-xl border border-slate-800/80">${r.summary}</p>` : ''}
         </div>`;
@@ -3060,6 +3156,16 @@
       showToast('현재 종목의 차트 작도가 모두 삭제되었습니다.');
     }
 
+    function toggleReportLevelsFromToolbar(checked) {
+      showReportChartLevels = !!checked;
+      localStorage.setItem('sutock_show_rep_levels_v22', JSON.stringify(showReportChartLevels));
+      renderCharts();
+      if (currentDetailTicker && stocksMap[currentDetailTicker]) {
+        renderStockNewsAndReports(stocksMap[currentDetailTicker]);
+      }
+      showToast(showReportChartLevels ? '📋 리포트 목표가·매수·손절 타점선을 차트에 표시합니다.' : '📋 차트 위 리포트 타점선을 숨겼습니다.');
+    }
+
     function renderCharts(hoverIdx = -1) {
       const s = stocksMap[currentDetailTicker];
       const canvas = document.getElementById('main-candle-canvas');
@@ -3112,6 +3218,9 @@
       }
 
       const showTargetProj = !!document.getElementById('chk-target-proj')?.checked;
+      const repChkEl = document.getElementById('chk-report-levels');
+      if (repChkEl) repChkEl.checked = showReportChartLevels;
+
       const tgt = s.fundamentals?.target || {};
       const linkedRep = savedReports.find(r => r.ticker === s.ticker);
       const projLevels = [];
@@ -3120,12 +3229,26 @@
         if (tgt.mean > 0) projLevels.push({ label: 'Avg', price: tgt.mean, color: '#fbbf24' });
         if (tgt.median > 0) projLevels.push({ label: 'Med', price: tgt.median, color: '#38bdf8' });
         if (tgt.low > 0) projLevels.push({ label: 'Bear', price: tgt.low, color: '#94a3b8' });
-        if (linkedRep?.targetPrice > 0) projLevels.push({ label: '리포트목표', price: linkedRep.targetPrice, color: '#34d399' });
-        if (linkedRep?.chartLevels?.entry1 > 0) projLevels.push({ label: '1차매수', price: linkedRep.chartLevels.entry1, color: '#22d3ee' });
-        if (linkedRep?.stopPrice > 0) projLevels.push({ label: '손절선', price: linkedRep.stopPrice, color: '#f43f5e' });
         for (const lv of projLevels) {
           if (lv.price < minP) minP = lv.price;
           if (lv.price > maxP) maxP = lv.price;
+        }
+      }
+
+      const reportHorizontalLines = [];
+      if (showReportChartLevels && linkedRep) {
+        const rlv = linkedRep.chartLevels || {};
+        const tVal = rlv.targetPrice || linkedRep.targetPrice;
+        const sVal = rlv.stopLoss || linkedRep.stopPrice;
+        if (tVal > 0) reportHorizontalLines.push({ label: '🎯 리포트목표', price: tVal, color: '#34d399', dash: [6, 3] });
+        if (rlv.resistance2 > 0) reportHorizontalLines.push({ label: '🔺 2차저항', price: rlv.resistance2, color: '#fb923c', dash: [4, 4] });
+        if (rlv.resistance1 > 0) reportHorizontalLines.push({ label: '🔺 1차저항', price: rlv.resistance1, color: '#fbbf24', dash: [4, 4] });
+        if (rlv.entry1 > 0) reportHorizontalLines.push({ label: '🟢 1차매수', price: rlv.entry1, color: '#22d3ee', dash: [5, 3] });
+        if (rlv.entry2 > 0) reportHorizontalLines.push({ label: '🟢 2차매수', price: rlv.entry2, color: '#38bdf8', dash: [5, 3] });
+        if (sVal > 0) reportHorizontalLines.push({ label: '🛡️ 손절가', price: sVal, color: '#f43f5e', dash: [6, 3] });
+        for (const rl of reportHorizontalLines) {
+          if (rl.price < minP) minP = rl.price;
+          if (rl.price > maxP) maxP = rl.price;
         }
       }
 
@@ -3133,10 +3256,13 @@
       minP -= padSpan * 0.06;
       maxP += padSpan * 0.06;
 
-      const padL = 10, padR = showTargetProj && projLevels.length ? 92 : 64, padT = 16, padB = 24;
+      const hasProj = showTargetProj && projLevels.length > 0;
+      const padL = 10;
+      const padR = hasProj ? (isKoreanMarket(s) ? 132 : 112) : (isKoreanMarket(s) ? 74 : 64);
+      const padT = 16, padB = 24;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
-      const candleAreaW = showTargetProj && projLevels.length ? plotW * 0.84 : plotW;
+      const candleAreaW = hasProj ? plotW * 0.80 : plotW;
       const stepX = candleAreaW / Math.max(1, vis.length);
       const yOf = p => padT + ((maxP - p) / (maxP - minP)) * plotH;
 
@@ -3152,7 +3278,9 @@
         ctx.moveTo(padL, y);
         ctx.lineTo(padL + plotW, y);
         ctx.stroke();
-        ctx.fillText(formatStockPrice(pVal, s.market), padL + plotW + 4, y + 3);
+        if (!hasProj) {
+          ctx.fillText(formatStockPrice(pVal, s.market), padL + plotW + 4, y + 3);
+        }
       }
 
       ctx.textAlign = 'center';
@@ -3172,6 +3300,38 @@
         ctx.lineTo(padL + candleAreaW, y10m);
         ctx.stroke();
         ctx.restore();
+      }
+
+      // Draw Horizontal Linked Report Levels (Target, Entry 1/2, Resistance 1/2, Stop Loss)
+      if (reportHorizontalLines.length) {
+        reportHorizontalLines.sort((a, b) => b.price - a.price);
+        let prevY = -999;
+        for (const rl of reportHorizontalLines) {
+          const yL = yOf(rl.price);
+          ctx.save();
+          ctx.setLineDash(rl.dash);
+          ctx.strokeStyle = rl.color;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(padL, yL);
+          ctx.lineTo(padL + candleAreaW, yL);
+          ctx.stroke();
+          ctx.restore();
+
+          let lblY = yL - 4;
+          if (Math.abs(lblY - prevY) < 13) lblY = prevY + 13;
+          prevY = lblY;
+
+          const diffPct = s.price > 0 ? ((rl.price - s.price) / s.price) * 100 : 0;
+          const badgeTxt = `${rl.label} ${formatStockPrice(rl.price, s.market)} (${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(1)}%)`;
+          ctx.font = 'bold 10px sans-serif';
+          const tw = ctx.measureText(badgeTxt).width;
+          ctx.fillStyle = 'rgba(6, 10, 18, 0.86)';
+          ctx.fillRect(padL + 4, Math.max(padT, lblY - 10), tw + 8, 13);
+          ctx.fillStyle = rl.color;
+          ctx.textAlign = 'left';
+          ctx.fillText(badgeTxt, padL + 8, Math.max(padT + 10, lblY));
+        }
       }
 
       for (const m of activeMas) {
@@ -3208,10 +3368,10 @@
         ctx.fillRect(x - bodyW / 2, topY, bodyW, bH);
       });
 
-      if (showTargetProj && projLevels.length && vis.length > 0) {
+      if (hasProj && vis.length > 0) {
         const lastX = padL + (vis.length - 0.5) * stepX;
         const lastY = yOf(vis[vis.length - 1][4]);
-        const rightEndX = padL + plotW - 4;
+        const rightEndX = padL + plotW - 2;
 
         projLevels.sort((a, b) => b.price - a.price);
         if (projLevels.length >= 2) {
@@ -4102,16 +4262,35 @@
       const linkedReps = savedReports.filter(r => r.ticker === s.ticker);
       const news = s.fundamentals?.news || [];
 
-      const repHtml = linkedReps.map(r => `
-        <div class="p-3 rounded-xl bg-indigo-950/30 border border-indigo-500/30 space-y-1 text-xs">
-          <div class="flex items-center justify-between">
+      const repHtml = linkedReps.map(r => {
+        const lv = r.chartLevels || {};
+        const tVal = lv.targetPrice || r.targetPrice;
+        const sVal = lv.stopLoss || r.stopPrice;
+        const tbHtml = (r.thesisBreakers && r.thesisBreakers.length)
+          ? `<div class="pt-1.5 border-t border-indigo-500/20 text-[11px] text-rose-300 space-y-0.5"><div class="font-extrabold">⚠️ 투자 논리 훼손 조건 (TB):</div>${r.thesisBreakers.slice(0, 3).map(t => `<div>• ${t}</div>`).join('')}</div>`
+          : '';
+        return `
+        <div class="p-3.5 rounded-xl bg-indigo-950/35 border border-indigo-500/40 space-y-2 text-xs">
+          <div class="flex items-center justify-between flex-wrap gap-2">
             <span class="font-extrabold text-indigo-300">📄 [연결 리포트] ${r.broker} · ${r.rating}</span>
-            <span class="text-[11px] text-slate-400">${r.date}</span>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="toggleReportLevelsFromToolbar(!showReportChartLevels)" class="px-2.5 py-1 rounded-lg ${showReportChartLevels ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300'} text-[11px] font-extrabold">${showReportChartLevels ? '📋 차트 타점 ON' : '📋 차트 타점 OFF'}</button>
+              <span class="text-[11px] text-slate-400">${r.date}</span>
+            </div>
           </div>
           <div class="font-bold text-white">${r.title}</div>
-          <div class="text-[11px] text-emerald-300">${r.targetPrice ? `목표가 ${formatStockPrice(r.targetPrice, s.market)}` : ''} ${r.stopPrice ? `· 손절가 ${formatStockPrice(r.stopPrice, s.market)}` : ''}</div>
+          <div class="flex items-center gap-3 flex-wrap text-[11px] font-extrabold">
+            ${tVal ? `<span class="text-emerald-300">🎯 목표가: ${formatStockPrice(tVal, s.market)}</span>` : ''}
+            ${lv.entry1 ? `<span class="text-cyan-300">🟢 1차매수: ${formatStockPrice(lv.entry1, s.market)}</span>` : ''}
+            ${lv.entry2 ? `<span class="text-cyan-300">2차매수: ${formatStockPrice(lv.entry2, s.market)}</span>` : ''}
+            ${lv.resistance1 ? `<span class="text-amber-300">🔺 1차저항: ${formatStockPrice(lv.resistance1, s.market)}</span>` : ''}
+            ${sVal ? `<span class="text-rose-300">🛡️ 손절가: ${formatStockPrice(sVal, s.market)}</span>` : ''}
+          </div>
+          ${r.summary ? `<p class="text-[11px] text-slate-300 leading-relaxed">${r.summary}</p>` : ''}
+          ${tbHtml}
         </div>
-      `).join('');
+      `;
+      }).join('');
 
       const newsHtml = news.map(n => `
         <a href="${n.link || '#'}" target="_blank" rel="noopener noreferrer" class="block p-3 rounded-xl bg-slate-950 hover:bg-slate-900 border border-slate-800 transition space-y-1 text-xs">

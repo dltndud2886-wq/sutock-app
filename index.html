@@ -265,7 +265,10 @@
         <div id="rep-auto-preview" class="p-3 rounded-xl bg-slate-950/90 border border-blue-500/30 space-y-2 text-xs">
           <div class="flex items-center justify-between flex-wrap gap-2">
             <span class="font-extrabold text-blue-300">🤖 실시간 자동 인식 결과 (#sutock-payload JSON · HTML 테이블 · 본문 통합 분석)</span>
-            <span id="rep-prev-status" class="text-[11px] text-slate-400">본문 또는 클립보드 HTML을 붙여넣으면 자동 분석됩니다</span>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span id="rep-prev-status" class="text-[11px] text-slate-400">본문 또는 클립보드 HTML을 붙여넣으면 자동 분석됩니다</span>
+              <button type="button" onclick="parseAndSaveReport()" class="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-[11px] font-extrabold text-white shadow">💾 지금 저장 & 차트 연동</button>
+            </div>
           </div>
           <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px]">
             <div class="p-2 rounded-lg bg-slate-900 border border-slate-800">
@@ -2452,7 +2455,35 @@
       }
     }
 
-    function parseAndSaveReport() {
+    async function persistReportsStorage() {
+      try {
+        localStorage.setItem('sutock_reports_v22', JSON.stringify(savedReports));
+      } catch (e) {
+        // localStorage 용량 제한 초과 시 본문 길이를 압축하여 재저장
+        try {
+          const slimReports = savedReports.map(r => ({ ...r, body: String(r.body || '').slice(0, 4000) }));
+          localStorage.setItem('sutock_reports_v22', JSON.stringify(slimReports));
+        } catch (e2) {}
+      }
+      await idbSet('sutock_reports_backup_v22', savedReports);
+    }
+
+    async function restoreReportsFromIdbIfNeeded() {
+      try {
+        const idbReps = await idbGet('sutock_reports_backup_v22');
+        if (Array.isArray(idbReps) && idbReps.length > savedReports.length) {
+          savedReports = idbReps;
+          try { localStorage.setItem('sutock_reports_v22', JSON.stringify(savedReports)); } catch (e) {}
+          updateBadges();
+          renderReports();
+          renderHomeAlerts();
+        } else if (savedReports.length > 0 && (!Array.isArray(idbReps) || idbReps.length < savedReports.length)) {
+          await idbSet('sutock_reports_backup_v22', savedReports);
+        }
+      } catch (e) {}
+    }
+
+    async function parseAndSaveReport() {
       const raw = isReportHtmlMode && currentReportRawHtml
         ? currentReportRawHtml
         : (document.getElementById('rep-body-input')?.value || '').trim();
@@ -2487,7 +2518,7 @@
       };
 
       savedReports.unshift(repItem);
-      localStorage.setItem('sutock_reports_v22', JSON.stringify(savedReports));
+      await persistReportsStorage();
 
       if (document.getElementById('rep-auto-alert-chk')?.checked && finalTicker !== 'GENERAL') {
         if (repItem.targetPrice > 0) {
@@ -2534,12 +2565,13 @@
       updateBadges();
       renderReports();
       renderHomeAlerts();
-      showToast('리포트가 저장되었으며 알람 및 차트 목표·매수·손절선에 자동 연동되었습니다.');
+      document.getElementById('reports-saved-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      showToast(`✅ [${repItem.stockName}] 리포트 저장 완료! 하단 카드 및 차트·알람에 연동되었습니다.`);
     }
 
-    function deleteSavedReport(id) {
+    async function deleteSavedReport(id) {
       savedReports = savedReports.filter(r => r.id !== id);
-      localStorage.setItem('sutock_reports_v22', JSON.stringify(savedReports));
+      await persistReportsStorage();
       updateBadges();
       renderReports();
     }
@@ -4793,6 +4825,7 @@
       bindGlobalQuickSearch();
       bindChartEvents();
       bindReportClipboardCatchers();
+      restoreReportsFromIdbIfNeeded();
       renderSignalToggles();
       renderScreenerFilters();
       renderAllViews();

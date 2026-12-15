@@ -422,9 +422,18 @@
             <canvas id="sub-vol-canvas" class="chart-canvas" style="height: 76px;"></canvas>
           </div>
 
-          <!-- Sub-chart 2: KRX Institutional / Foreign / Retail Flow -->
+          <!-- Sub-chart 2: RSI (14) -->
           <div class="rounded-xl bg-[#060a12] border border-slate-800/90 p-2.5 space-y-1">
             <div class="flex items-center justify-between text-[11px] px-1">
+              <span class="font-bold text-slate-300">상대강도지수 RSI (14)</span>
+              <span class="text-slate-400">과매수 70 · 과매도 30</span>
+            </div>
+            <canvas id="sub-rsi-canvas" class="chart-canvas" style="height: 76px;"></canvas>
+          </div>
+
+          <!-- Sub-chart 3: KRX Institutional / Foreign / Retail Flow (Below RSI, Collapsed by Default) -->
+          <div class="rounded-xl bg-[#060a12] border border-slate-800/90 p-2.5 space-y-1.5">
+            <div onclick="toggleInvestorSubchart()" class="flex items-center justify-between text-[11px] px-1 cursor-pointer select-none">
               <span class="font-bold text-slate-300 flex items-center gap-1.5">
                 <span>🏛️ 기관 · 외국인 · 개인 순매수 거래량</span>
                 <span id="inv-loading-badge" class="hidden text-blue-300 flex items-center gap-1">
@@ -432,24 +441,18 @@
                   <span>수급 조회 중</span>
                 </span>
               </span>
-              <span class="text-slate-400"><span class="text-purple-400">■ 기관</span> · <span class="text-rose-400">■ 외국인</span> · <span class="text-sky-400">■ 개인</span></span>
+              <div class="flex items-center gap-2">
+                <span class="text-slate-400"><span class="text-purple-400">■ 기관</span> · <span class="text-rose-400">■ 외국인</span> · <span class="text-sky-400">■ 개인</span></span>
+                <span id="inv-collapse-arrow" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300 font-extrabold">펼치기 ▼</span>
+              </div>
             </div>
-            <div class="relative">
+            <div id="inv-subchart-body" class="hidden relative pt-1">
               <canvas id="sub-inv-canvas" class="chart-canvas" style="height: 82px;"></canvas>
               <div id="sub-inv-empty" class="hidden absolute inset-0 flex items-center justify-center gap-2 text-[11px] text-slate-400 bg-[#060a12]/80">
                 <span id="sub-inv-empty-text">수급 데이터 안내</span>
                 <button type="button" id="sub-inv-retry-btn" onclick="retryFetchKrInvestorFlow()" class="hidden px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-300 font-extrabold">🔄 수급 다시 조회</button>
               </div>
             </div>
-          </div>
-
-          <!-- Sub-chart 3: RSI (14) -->
-          <div class="rounded-xl bg-[#060a12] border border-slate-800/90 p-2.5 space-y-1">
-            <div class="flex items-center justify-between text-[11px] px-1">
-              <span class="font-bold text-slate-300">상대강도지수 RSI (14)</span>
-              <span class="text-slate-400">과매수 70 · 과매도 30</span>
-            </div>
-            <canvas id="sub-rsi-canvas" class="chart-canvas" style="height: 76px;"></canvas>
           </div>
         </div>
 
@@ -3358,6 +3361,15 @@
       showToast(showReportChartLevels ? '📋 리포트 목표가·매수·손절 타점선을 차트에 표시합니다.' : '📋 차트 위 리포트 타점선을 숨겼습니다.');
     }
 
+    function toggleInvestorSubchart() {
+      const body = document.getElementById('inv-subchart-body');
+      const arrow = document.getElementById('inv-collapse-arrow');
+      if (!body) return;
+      const isHidden = body.classList.toggle('hidden');
+      if (arrow) arrow.textContent = isHidden ? '펼치기 ▼' : '접기 ▲';
+      if (!isHidden) renderCharts();
+    }
+
     function renderCharts(hoverIdx = -1) {
       const s = stocksMap[currentDetailTicker];
       const canvas = document.getElementById('main-candle-canvas');
@@ -3446,18 +3458,20 @@
       }
 
       const padSpan = (maxP - minP) || (maxP * 0.1) || 1;
-      minP -= padSpan * 0.06;
-      maxP += padSpan * 0.06;
+      minP -= padSpan * 0.08;
+      maxP += padSpan * 0.08;
 
       const hasProj = showTargetProj && projLevels.length > 0;
       const padL = 10;
-      const padR = hasProj ? (isKoreanMarket(s) ? 132 : 112) : (isKoreanMarket(s) ? 74 : 64);
-      const padT = 16, padB = 24;
+      const padR = hasProj ? (isKoreanMarket(s) ? 158 : 138) : (isKoreanMarket(s) ? 74 : 64);
+      const padT = 22, padB = 26;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
       const candleAreaW = hasProj ? plotW * 0.80 : plotW;
       const stepX = candleAreaW / Math.max(1, vis.length);
       const yOf = p => padT + ((maxP - p) / (maxP - minP)) * plotH;
+
+      window._lastChartGeom = { padL, candleAreaW, visLen: vis.length, start };
 
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
       ctx.lineWidth = 1;
@@ -3560,6 +3574,77 @@
         const bH = Math.max(1.5, Math.abs(yC - yO));
         ctx.fillRect(x - bodyW / 2, topY, bodyW, bH);
       });
+
+      // Highest, Lowest, Intermediate Swing Highs & Intermediate Swing Lows Labels
+      if (vis.length >= 3) {
+        let maxIdx = 0, minIdx = 0;
+        for (let i = 1; i < vis.length; i++) {
+          if (Number(vis[i][2]) > Number(vis[maxIdx][2])) maxIdx = i;
+          if (Number(vis[i][3]) < Number(vis[minIdx][3])) minIdx = i;
+        }
+
+        const drawnPeakXs = [];
+        const drawnTroughXs = [];
+        const drawPivotTag = (barIdx, priceVal, labelPrefix, color, isHigh) => {
+          const cx = padL + (barIdx + 0.5) * stepX;
+          const cy = yOf(priceVal);
+          const txt = `${labelPrefix} ${formatStockPrice(priceVal, s.market)}`;
+          ctx.font = 'bold 9.5px sans-serif';
+          const tw = ctx.measureText(txt).width;
+          const clampedX = Math.max(padL + tw / 2 + 2, Math.min(padL + candleAreaW - tw / 2 - 2, cx));
+
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+
+          const lblY = isHigh ? Math.max(padT + 9, cy - 6) : Math.min(padT + plotH - 3, cy + 12);
+          ctx.fillStyle = 'rgba(6, 10, 18, 0.82)';
+          ctx.fillRect(clampedX - tw / 2 - 3, lblY - 9, tw + 6, 11);
+          ctx.fillStyle = color;
+          ctx.textAlign = 'center';
+          ctx.fillText(txt, clampedX, lblY);
+
+          if (isHigh) drawnPeakXs.push(clampedX);
+          else drawnTroughXs.push(clampedX);
+        };
+
+        drawPivotTag(maxIdx, Number(vis[maxIdx][2]), '최고', '#fb7185', true);
+        drawPivotTag(minIdx, Number(vis[minIdx][3]), '최저', '#38bdf8', false);
+
+        const pivotWin = Math.max(3, Math.floor(vis.length / 9));
+        const swingHighs = [];
+        const swingLows = [];
+        for (let i = pivotWin; i < vis.length - pivotWin; i++) {
+          const hVal = Number(vis[i][2]);
+          const lVal = Number(vis[i][3]);
+          let isLocalHigh = Math.abs(i - maxIdx) >= pivotWin;
+          let isLocalLow = Math.abs(i - minIdx) >= pivotWin;
+          for (let k = i - pivotWin; k <= i + pivotWin; k++) {
+            if (k === i) continue;
+            if (Number(vis[k][2]) >= hVal) isLocalHigh = false;
+            if (Number(vis[k][3]) <= lVal) isLocalLow = false;
+          }
+          if (isLocalHigh) swingHighs.push({ idx: i, val: hVal });
+          if (isLocalLow) swingLows.push({ idx: i, val: lVal });
+        }
+
+        swingHighs.sort((a, b) => b.val - a.val);
+        for (const sh of swingHighs) {
+          if (drawnPeakXs.length >= 4) break;
+          const cx = padL + (sh.idx + 0.5) * stepX;
+          if (drawnPeakXs.some(px => Math.abs(px - cx) < 72)) continue;
+          drawPivotTag(sh.idx, sh.val, '중간고', '#fda4af', true);
+        }
+
+        swingLows.sort((a, b) => a.val - b.val);
+        for (const sl of swingLows) {
+          if (drawnTroughXs.length >= 4) break;
+          const cx = padL + (sl.idx + 0.5) * stepX;
+          if (drawnTroughXs.some(tx => Math.abs(tx - cx) < 72)) continue;
+          drawPivotTag(sl.idx, sl.val, '중간저', '#7dd3fc', false);
+        }
+      }
 
       if (hasProj && vis.length > 0) {
         const lastX = padL + (vis.length - 0.5) * stepX;
@@ -3804,11 +3889,14 @@
       const getBarIndexFromX = clientX => {
         const rect = canvas.getBoundingClientRect();
         const cs = getActiveChartCandles();
-        const start = Math.max(0, chartViewStart);
+        const geom = window._lastChartGeom;
+        const start = geom ? geom.start : Math.max(0, chartViewStart);
         const end = Math.min(cs.length, chartViewEnd);
-        const visLen = Math.max(1, end - start);
-        const relX = Math.max(0, Math.min(rect.width - 74, clientX - rect.left - 10));
-        const idx = Math.floor((relX / Math.max(1, rect.width - 84)) * visLen);
+        const visLen = geom ? geom.visLen : Math.max(1, end - start);
+        const pL = geom ? geom.padL : 10;
+        const cW = geom ? geom.candleAreaW : Math.max(1, rect.width - 84);
+        const relX = Math.max(0, Math.min(cW - 0.001, clientX - rect.left - pL));
+        const idx = Math.floor((relX / Math.max(1, cW)) * visLen);
         return Math.max(0, Math.min(visLen - 1, idx));
       };
 

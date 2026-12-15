@@ -249,12 +249,12 @@
         <div class="flex items-center justify-between flex-wrap gap-2 px-2.5 py-1.5 rounded-xl bg-slate-950/90 border border-slate-800 text-[11px]">
           <div class="flex items-center gap-2 flex-wrap">
             <span id="rep-mode-badge" class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 font-extrabold">📝 일반 텍스트 모드</span>
-            <button type="button" id="rep-raw-toggle-btn" onclick="toggleReportHtmlRawView()" class="hidden px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 font-extrabold">HTML 원문 보기</button>
+            <button type="button" id="rep-raw-toggle-btn" onclick="toggleReportHtmlRawView()" class="hidden px-2 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 font-extrabold">정제된 추출 본문 보기</button>
           </div>
           <div id="rep-mobile-html-catcher" contenteditable="true" role="textbox" aria-label="모바일 HTML 리치 붙여넣기 전용 칸" class="px-2.5 py-1 rounded-lg bg-slate-900 border border-dashed border-cyan-500/50 text-cyan-300 font-bold focus:outline-none focus:border-cyan-400 cursor-text min-w-[200px] text-center">📱 모바일 HTML 길게눌러 붙여넣기</div>
         </div>
 
-        <textarea id="rep-body-input" rows="5" oninput="onReportBodyManualInput()" placeholder="증권사 HTML 코드나 리포트 본문, 투자 메모를 그대로 붙여넣으세요.&#10;예: [미래에셋증권] SK하이닉스 - 투자의견 매수(유지), 목표주가 145만원 상향, 지지선(손절가) 98만원. HBM4 독점 공급 및 영업이익률 45% 돌파 전망..." class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white scale-body"></textarea>
+        <textarea id="rep-body-input" rows="7" oninput="onReportBodyManualInput()" placeholder="증권사 HTML 코드나 리포트 본문, 투자 메모를 그대로 붙여넣으세요.&#10;예: [미래에셋증권] SK하이닉스 - 투자의견 매수(유지), 목표주가 145만원 상향, 지지선(손절가) 98만원. HBM4 독점 공급 및 영업이익률 45% 돌파 전망..." class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white font-mono scale-body"></textarea>
 
         <!-- Live Auto-Recognition Preview Box -->
         <div id="rep-auto-preview" class="p-3 rounded-xl bg-slate-950/90 border border-blue-500/30 space-y-2 text-xs">
@@ -1600,12 +1600,12 @@
 
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          const res = await fetch(apiUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          if (!res.ok) throw new Error(`Gemini API HTTP ${res.status}`);
+          if (!res.ok) {
+            if (!customKey && (res.status === 400 || res.status === 401 || res.status === 403)) {
+              throw new Error('MISSING_API_KEY');
+            }
+            throw new Error(`Gemini API HTTP ${res.status}`);
+          }
           const result = await res.json();
           const candidate = result.candidates?.[0];
           const text = candidate?.content?.parts?.[0]?.text || '';
@@ -1763,7 +1763,7 @@
 
     function looksLikeHtmlReport(str) {
       const s = unescapeHtmlEntitiesIfNeeded(str);
-      return /<(?:!doctype|html|head|body|div|table|tr|td|th|p|span|section|article|h1|h2|h3|h4|h5|h6|ul|ol|li|br|meta|title)\b[\s\S]*>/i.test(s);
+      return /<(?:!doctype|html|head|body|div|table|tr|td|th|p|span|section|article|h1|h2|h3|h4|h5|h6|ul|ol|li|br|meta|title|script|style)\b[\s\S]*>/i.test(s);
     }
 
     function extractCleanTextFromPossibleHtml(rawInput) {
@@ -1773,6 +1773,20 @@
 
       try {
         const doc = new DOMParser().parseFromString(trimmed, 'text/html');
+
+        // Also harvest meaningful Korean/financial strings embedded inside <script> tags (for interactive HTML reports)
+        const scriptHints = [];
+        doc.querySelectorAll('script').forEach(sc => {
+          const code = sc.textContent || '';
+          const strMatches = code.match(/["'`]([^"'`\n]{4,140})["'`]/g) || [];
+          for (const rawLit of strMatches) {
+            const lit = rawLit.slice(1, -1).trim();
+            if (/[가-힣]/.test(lit) || /(?:목표주가|목표가|투자의견|손절가|매수|매도|중립|증권|Target|Buy|Sell)/i.test(lit)) {
+              if (!scriptHints.includes(lit)) scriptHints.push(lit);
+            }
+          }
+        });
+
         doc.querySelectorAll('script, style, noscript, svg, iframe').forEach(el => el.remove());
 
         const metaLines = [];
@@ -1781,7 +1795,6 @@
         if (docTitle) metaLines.push(docTitle);
         if (ogTitle && ogTitle !== docTitle) metaLines.push(ogTitle);
 
-        // Convert HTML table rows into clean pipe-separated lines so target/rating cells parse cleanly
         doc.querySelectorAll('tr').forEach(tr => {
           const cells = Array.from(tr.querySelectorAll('th, td'))
             .map(c => (c.textContent || '').replace(/\s+/g, ' ').trim())
@@ -1805,7 +1818,7 @@
           .filter(Boolean)
           .join('\n');
 
-        const combined = [...metaLines, bodyText].filter(Boolean).join('\n');
+        const combined = [...metaLines, bodyText, ...scriptHints.slice(0, 60)].filter(Boolean).join('\n');
         return combined || trimmed.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
       } catch (e) {
         return trimmed.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1817,13 +1830,15 @@
       const toggleBtn = document.getElementById('rep-raw-toggle-btn');
       if (!badge || !toggleBtn) return;
       if (isReportHtmlMode) {
+        const totalChars = currentReportRawHtml.length.toLocaleString('ko-KR');
         badge.className = 'px-2 py-0.5 rounded-md bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 font-extrabold';
-        badge.textContent = '🌐 HTML 모드 인식됨';
+        badge.textContent = `🌐 HTML 코드 전체 인식 (총 ${totalChars}자)`;
         toggleBtn.classList.remove('hidden');
-        toggleBtn.textContent = reportShowRawHtml ? '정제 텍스트 보기' : 'HTML 원문 보기';
+        toggleBtn.textContent = reportShowRawHtml ? '정제된 추출 본문 보기' : 'HTML 원문 전체 보기';
       } else {
+        const curLen = (document.getElementById('rep-body-input')?.value || '').length;
         badge.className = 'px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 font-extrabold';
-        badge.textContent = '📝 일반 텍스트 모드';
+        badge.textContent = curLen > 0 ? `📝 일반 텍스트 모드 (${curLen.toLocaleString('ko-KR')}자)` : '📝 일반 텍스트 모드';
         toggleBtn.classList.add('hidden');
       }
     }
@@ -1842,10 +1857,11 @@
       if (!bodyEl) return;
       const candidateHtml = unescapeHtmlEntitiesIfNeeded(rawHtml || (looksLikeHtmlReport(rawText) ? rawText : ''));
       if (candidateHtml && looksLikeHtmlReport(candidateHtml)) {
+        // Keep the FULL raw HTML code intact inside the textarea so nothing is truncated
         currentReportRawHtml = candidateHtml;
         isReportHtmlMode = true;
-        reportShowRawHtml = false;
-        bodyEl.value = extractCleanTextFromPossibleHtml(candidateHtml);
+        reportShowRawHtml = true;
+        bodyEl.value = candidateHtml;
       } else {
         currentReportRawHtml = '';
         isReportHtmlMode = false;
@@ -1864,9 +1880,13 @@
         isReportHtmlMode = false;
         reportShowRawHtml = false;
         updateReportModeUi();
-      } else if (!isReportHtmlMode && looksLikeHtmlReport(val)) {
-        applyIncomingReportContent(val, val);
-        return;
+      } else if (looksLikeHtmlReport(val)) {
+        currentReportRawHtml = unescapeHtmlEntitiesIfNeeded(val);
+        isReportHtmlMode = true;
+        reportShowRawHtml = true;
+        updateReportModeUi();
+      } else if (!isReportHtmlMode) {
+        updateReportModeUi();
       }
       lastReportAiParsed = null;
       previewReportAutoParse();
@@ -1877,19 +1897,21 @@
       if (!cd) return;
       const htmlData = cd.getData('text/html') || '';
       const plainData = cd.getData('text/plain') || '';
-      if (htmlData && looksLikeHtmlReport(htmlData)) {
+      if (looksLikeHtmlReport(plainData)) {
+        // Let native paste insert the entire raw HTML source into textarea, then update HTML mode
+        setTimeout(() => {
+          const fullVal = document.getElementById('rep-body-input')?.value || plainData;
+          applyIncomingReportContent(fullVal, fullVal);
+          showToast(`🌐 HTML 코드 전체(${fullVal.length.toLocaleString()}자)가 입력 및 자동 인식되었습니다!`);
+        }, 0);
+      } else if (htmlData && looksLikeHtmlReport(htmlData)) {
         e.preventDefault();
         applyIncomingReportContent(plainData, htmlData);
-        showToast('🌐 클립보드 HTML 리포트가 자동 인식되었습니다!');
-      } else if (looksLikeHtmlReport(plainData)) {
-        e.preventDefault();
-        applyIncomingReportContent(plainData, plainData);
-        showToast('🌐 HTML 코드 리포트가 자동 인식되었습니다!');
+        showToast(`🌐 클립보드 HTML 리포트(${htmlData.length.toLocaleString()}자)가 자동 인식되었습니다!`);
       }
     }
 
-    async function pasteReportFromClipboard() {
-      // 1. Modern Clipboard API read() supporting both text/html and text/plain on mobile & desktop
+    async function pasteReportFromClipboard(silentAuto = false) {
       if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
         try {
           const items = await navigator.clipboard.read();
@@ -1905,33 +1927,47 @@
               plainStr = await blob.text();
             }
           }
-          if (htmlStr || plainStr) {
-            applyIncomingReportContent(plainStr, htmlStr);
-            showToast(htmlStr ? '🌐 클립보드 HTML 모드 리포트 인식 완료!' : '📋 클립보드 본문 인식 완료!');
-            return;
+          const bestRaw = looksLikeHtmlReport(plainStr) ? plainStr : (htmlStr || plainStr);
+          if (bestRaw && bestRaw.trim()) {
+            if (silentAuto && bestRaw.trim().length < 40) return false;
+            applyIncomingReportContent(plainStr, looksLikeHtmlReport(plainStr) ? plainStr : htmlStr);
+            showToast(isReportHtmlMode
+              ? `🌐 클립보드 HTML 전체(${currentReportRawHtml.length.toLocaleString()}자) 자동 인식 완료!`
+              : '📋 클립보드 본문 자동 인식 완료!');
+            return true;
           }
         } catch (err) {}
       }
 
-      // 2. Fallback readText()
       if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
         try {
           const txt = await navigator.clipboard.readText();
           if (txt && txt.trim()) {
+            if (silentAuto && txt.trim().length < 40) return false;
             applyIncomingReportContent(txt, looksLikeHtmlReport(txt) ? txt : '');
-            showToast(isReportHtmlMode ? '🌐 클립보드 HTML 코드 인식 완료!' : '📋 클립보드 텍스트 인식 완료!');
-            return;
+            showToast(isReportHtmlMode
+              ? `🌐 클립보드 HTML 전체(${currentReportRawHtml.length.toLocaleString()}자) 자동 인식 완료!`
+              : '📋 클립보드 텍스트 자동 인식 완료!');
+            return true;
           }
         } catch (err) {}
       }
 
-      // 3. Mobile Safari / WebView native contenteditable paste catcher
-      const catcher = document.getElementById('rep-mobile-html-catcher');
-      if (catcher) {
-        catcher.textContent = '';
-        catcher.focus();
-        showToast('📱 점선 칸을 길게 눌러 [붙여넣기]를 선택하면 HTML이 자동 인식됩니다.');
+      if (!silentAuto) {
+        const catcher = document.getElementById('rep-mobile-html-catcher');
+        if (catcher) {
+          catcher.textContent = '';
+          catcher.focus();
+          showToast('📱 브라우저 보안상 자동 읽기가 차단되어 있습니다. 점선 칸을 길게 눌러 [붙여넣기]를 선택하세요.');
+        }
       }
+      return false;
+    }
+
+    async function tryAutoReadClipboardOnReportTab() {
+      const curVal = (document.getElementById('rep-body-input')?.value || '').trim();
+      if (curVal) return;
+      await pasteReportFromClipboard(true);
     }
 
     function bindReportClipboardCatchers() {
@@ -1948,10 +1984,12 @@
           const htmlData = cd?.getData('text/html') || '';
           const plainData = cd?.getData('text/plain') || '';
           e.preventDefault();
-          applyIncomingReportContent(plainData, htmlData);
+          applyIncomingReportContent(plainData, looksLikeHtmlReport(plainData) ? plainData : htmlData);
           catcher.textContent = '📱 모바일 HTML 길게눌러 붙여넣기';
           catcher.blur();
-          showToast(isReportHtmlMode ? '🌐 모바일 클립보드 HTML 리포트 인식 완료!' : '📋 모바일 클립보드 텍스트 인식 완료!');
+          showToast(isReportHtmlMode
+            ? `🌐 모바일 클립보드 HTML 전체(${currentReportRawHtml.length.toLocaleString()}자) 인식 완료!`
+            : '📋 모바일 클립보드 텍스트 인식 완료!');
         });
         catcher.addEventListener('blur', () => {
           if (!catcher.textContent.trim()) catcher.textContent = '📱 모바일 HTML 길게눌러 붙여넣기';
@@ -1973,7 +2011,7 @@
       }
       const tokens = clean.match(/\b[A-Z]{2,5}\b/g) || [];
       for (const tok of tokens) {
-        if (['PER', 'PBR', 'ROE', 'EPS', 'FCF', 'AI', 'IT', 'PC', 'USD', 'KRW', 'BUY', 'SELL', 'HOLD', 'HTML', 'BODY', 'DIV'].includes(tok)) continue;
+        if (['PER', 'PBR', 'ROE', 'EPS', 'FCF', 'AI', 'IT', 'PC', 'USD', 'KRW', 'BUY', 'SELL', 'HOLD', 'HTML', 'BODY', 'DIV', 'HEAD', 'META', 'SPAN', 'FONT'].includes(tok)) continue;
         if (stocksMap[tok]) return tok;
       }
       return '';
@@ -2031,7 +2069,7 @@
     }
 
     function previewReportAutoParse() {
-      const raw = reportShowRawHtml && currentReportRawHtml
+      const raw = isReportHtmlMode && currentReportRawHtml
         ? currentReportRawHtml
         : (document.getElementById('rep-body-input')?.value || '');
       const mTk = document.getElementById('rep-ticker-input')?.value || '';
@@ -2053,7 +2091,7 @@
         sumEl.classList.add('hidden');
       }
       document.getElementById('rep-prev-status').textContent = raw.trim()
-        ? (lastReportAiParsed ? '✨ Gemini AI 정밀 분석 완료' : (isReportHtmlMode ? '🌐 HTML 구조 정제 및 자동 추출 완료' : '⚡ 로컬 고속 자동 인식 완료'))
+        ? (lastReportAiParsed ? '✨ Gemini AI 정밀 분석 완료' : (isReportHtmlMode ? `🌐 HTML 구조 정제 및 자동 추출 완료 (${raw.length.toLocaleString()}자)` : '⚡ 로컬 고속 자동 인식 완료'))
         : '본문 또는 클립보드 HTML을 붙여넣으면 자동 분석됩니다';
     }
 
@@ -2068,14 +2106,26 @@
           titleEl.value = file.name.replace(/\.[^.]+$/, '');
         }
         applyIncomingReportContent(raw, looksLikeHtmlReport(raw) || /\.html?$/i.test(file.name) ? raw : '');
-        showToast(`파일 [${file.name}] 로드 및 자동 인식이 완료되었습니다.`);
+        showToast(`파일 [${file.name}] (${raw.length.toLocaleString()}자) 로드 및 자동 인식이 완료되었습니다.`);
       };
       reader.readAsText(file, 'utf-8');
       event.target.value = '';
     }
 
+    function saveInlineGeminiKeyAndRun() {
+      const val = (document.getElementById('inline-gemini-key-input')?.value || '').trim();
+      if (!val) {
+        showToast('Gemini API 키(AIzaSy...)를 입력해 주세요.');
+        return;
+      }
+      userSettings.apiKeys.gemini = val;
+      localStorage.setItem('sutock_settings_v22', JSON.stringify(userSettings));
+      showToast('Gemini API 키가 저장되었습니다. 즉시 AI 정밀 분석을 실행합니다.');
+      analyzeReportWithGemini();
+    }
+
     async function analyzeReportWithGemini() {
-      const raw = reportShowRawHtml && currentReportRawHtml
+      const raw = isReportHtmlMode && currentReportRawHtml
         ? currentReportRawHtml
         : (document.getElementById('rep-body-input')?.value || '').trim();
       if (!raw) {
@@ -2106,7 +2156,7 @@
       };
 
       try {
-        const prompt = `다음 증권사/투자 리포트(HTML 정제 텍스트)에서 종목명, 공식 티커(미국은 NVDA/AAPL 형식, 한국은 005930.KS/000660.KS 형식), 증권사명, 리포트 제목, 투자의견, 목표주가(숫자만, 한국은 원 단위, 미국은 달러 단위), 손절/지지선 가격(숫자만), 그리고 3줄 핵심 요약을 추출하세요.\n\n[리포트 내용]\n${cleanText.slice(0, 8000)}`;
+        const prompt = `다음 증권사/투자 리포트(HTML 정제 텍스트)에서 종목명, 공식 티커(미국은 NVDA/AAPL 형식, 한국은 005930.KS/000660.KS 형식), 증권사명, 리포트 제목, 투자의견, 목표주가(숫자만, 한국은 원 단위, 미국은 달러 단위), 손절/지지선 가격(숫자만), 그리고 3줄 핵심 요약을 추출하세요.\n\n[리포트 내용]\n${cleanText.slice(0, 18000)}`;
         const res = await callGeminiAPI(prompt, '금융 리포트 구조화 추출기', false, schema);
         const parsed = JSON.parse(res.text);
         let resolvedTk = (parsed.ticker || '').toUpperCase().trim();
@@ -2138,9 +2188,21 @@
         previewReportAutoParse();
         showToast('✨ Gemini AI가 리포트 핵심 타점과 요약을 추출했습니다!');
       } catch (err) {
-        showToast(`Gemini 분석 오류: ${err.message} (로컬 자동 인식으로 대체됩니다)`);
         lastReportAiParsed = null;
         previewReportAutoParse();
+        const sumEl = document.getElementById('rep-prev-summary');
+        if (sumEl && err.message === 'MISSING_API_KEY') {
+          sumEl.classList.remove('hidden');
+          sumEl.innerHTML = `<div class="space-y-2">
+            <div class="font-extrabold text-amber-300">🔑 외부 배포 환경(GitHub Pages)에서는 Gemini AI 정밀 분석을 위해 무료 Gemini API 키 1회 등록이 필요합니다.</div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <input id="inline-gemini-key-input" type="password" placeholder="AIzaSy... Gemini API 키 입력" class="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white" />
+              <button type="button" onclick="saveInlineGeminiKeyAndRun()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold">저장 후 즉시 AI 분석</button>
+            </div>
+          </div>`;
+        } else {
+          showToast(`Gemini 분석 오류: ${err.message} (로컬 자동 인식으로 대체되었습니다)`);
+        }
       } finally {
         if (btn) {
           btn.disabled = false;
@@ -2150,7 +2212,7 @@
     }
 
     function parseAndSaveReport() {
-      const raw = reportShowRawHtml && currentReportRawHtml
+      const raw = isReportHtmlMode && currentReportRawHtml
         ? currentReportRawHtml
         : (document.getElementById('rep-body-input')?.value || '').trim();
       if (!raw) {
@@ -4197,6 +4259,7 @@
       } else if (tabName === 'REPORTS') {
         bindReportClipboardCatchers();
         renderReports();
+        tryAutoReadClipboardOnReportTab();
       } else if (tabName === 'HOME') {
         renderHomeStocks();
       }
